@@ -82,6 +82,37 @@ fn update(target: &Path, base: &str, root: &Path, extra: &[&str]) -> assert_cmd:
         .assert()
 }
 
+/// A CLI process isolated from caller Vesica/Agent Home selectors and all inherited Git controls.
+fn isolated_vesica(sandbox: &Path, home: &Path) -> Command {
+    let temp_dir = sandbox.join("tmp");
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let mut command = Command::cargo_bin("vesica").unwrap();
+    command
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", home)
+        .env("TMPDIR", temp_dir);
+    command
+}
+
+fn isolated_update(
+    sandbox: &Path,
+    target: &Path,
+    base: &str,
+    root: &Path,
+    extra: &[&str],
+) -> assert_cmd::assert::Assert {
+    isolated_vesica(sandbox, root)
+        .arg("update")
+        .arg("--target")
+        .arg(target)
+        .arg("--root")
+        .arg(root)
+        .env("VESICA_RELEASE_BASE_URL", base)
+        .args(extra)
+        .assert()
+}
+
 fn copy_tree(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap() {
@@ -174,6 +205,27 @@ fn installed_home(temp: &tempfile::TempDir) -> (PathBuf, PathBuf) {
         .assert()
         .success();
     (home, shared)
+}
+
+/// Source the generated environment and read one team-prefixed variable.
+fn sourced_env(root: &Path, variable: &str) -> String {
+    let out = std::process::Command::new("bash")
+        .args(["--noprofile", "--norc", "-c"])
+        .arg(format!(
+            ". \"$1/.bashrc\" && printf '%s' \"${{{variable}-unset}}\""
+        ))
+        .arg("bash")
+        .arg(root)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
 }
 
 fn add_relink_skill(shared: &Path) {
@@ -720,6 +772,207 @@ fn update_equal_version_retries_manifest_relink() {
     .success()
     .stdout(predicate::str::contains("Already up to date"));
     assert!(marker.is_file(), "equal-version retry must recover setup");
+}
+
+#[test]
+fn update_relink_reexports_the_repository_directory_recorded_by_install() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let shared = temp.path().join("shared");
+    copy_tree(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/shared-home"),
+        &shared,
+    );
+    // Drop the team repositories so this test needs no clone or network.
+    let config = shared.join("agent-home.toml");
+    let original_config = std::fs::read_to_string(&config).unwrap();
+    let no_repositories = format!(
+        "{}\n",
+        original_config
+            .split("[[repos]]")
+            .next()
+            .unwrap()
+            .trim_end()
+    );
+    std::fs::write(&config, no_repositories).unwrap();
+
+    let repos = temp.path().join("repos");
+    let vault = temp.path().join("vault");
+    isolated_vesica(temp.path(), &home)
+        .args(["install", "--home-repo"])
+        .arg(&shared)
+        .arg("--root")
+        .arg(&home)
+        .args(["--profile", "developer", "--repos-dir"])
+        .arg(&repos)
+        .arg("--vault")
+        .arg(&vault)
+        .assert()
+        .success();
+
+    // Make the saved export path unusable as a clone root, then restore an eligible repository.
+    // A flagless relink must export the path but neither validate it nor attempt a clone.
+    std::fs::write(&repos, "disposable sentinel").unwrap();
+    std::fs::write(&config, original_config).unwrap();
+    let recorded = std::path::absolute(&repos)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(sourced_env(&home, "EX_REPOS"), recorded);
+
+    let target = home.join(".local/bin/vesica");
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'vesica {CURRENT}'; exit 0; fi\nif [ \"$1\" = __update-relink ]; then exec \"{}\" \"$@\"; fi\nexit 64\n",
+        env!("CARGO_BIN_EXE_vesica")
+    );
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::write(&target, &script).unwrap();
+    let mut perms = std::fs::metadata(&target).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+    std::fs::set_permissions(&target, perms).unwrap();
+
+    isolated_update(
+        temp.path(),
+        &target,
+        "file:///must-not-download",
+        &home,
+        &["--tag", &format!("v{CURRENT}")],
+    )
+    .success()
+    .stdout(predicate::str::contains("Already up to date"));
+
+    assert_eq!(
+        sourced_env(&home, "EX_REPOS"),
+        recorded,
+        "update re-link must reuse the repository directory recorded by install"
+    );
+    assert!(
+        repos.is_file(),
+        "flagless relink must not attempt repository cloning"
+    );
+    assert!(!repos.join("sample-app").exists());
+}
+
+#[test]
+fn update_relink_explicit_repos_dir_opts_into_cloning() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let shared = temp.path().join("shared");
+    copy_tree(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/shared-home"),
+        &shared,
+    );
+    let config = shared.join("agent-home.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let text = format!("{}\n", text.split("[[repos]]").next().unwrap().trim_end());
+    std::fs::write(&config, text).unwrap();
+
+    isolated_vesica(temp.path(), &home)
+        .args(["install", "--home-repo"])
+        .arg(&shared)
+        .arg("--root")
+        .arg(&home)
+        .args(["--profile", "developer"])
+        .arg("--vault")
+        .arg(temp.path().join("vault"))
+        .assert()
+        .success();
+
+    let source = temp.path().join("source-repo");
+    std::fs::create_dir_all(&source).unwrap();
+    let mut git = std::process::Command::new("git");
+    git.env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", temp.path())
+        .args(["-C"])
+        .arg(&source)
+        .args(["init", "--quiet"]);
+    assert!(git.output().unwrap().status.success());
+    for (key, value) in [
+        ("user.name", "Vesica Test"),
+        ("user.email", "vesica@example.invalid"),
+    ] {
+        let output = std::process::Command::new("git")
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", temp.path())
+            .arg("-C")
+            .arg(&source)
+            .args(["config", key, value])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+    }
+    std::fs::write(source.join("README.md"), "local opt-in clone fixture\n").unwrap();
+    for args in [
+        vec!["-C", source.to_str().unwrap(), "add", "README.md"],
+        vec![
+            "-C",
+            source.to_str().unwrap(),
+            "commit",
+            "--quiet",
+            "-m",
+            "fixture",
+        ],
+    ] {
+        let output = std::process::Command::new("git")
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", temp.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let source_url = serde_json::to_string(source.to_str().unwrap()).unwrap();
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str(&format!(
+        "\n[[repos]]\nname = \"opt-in\"\nurl = {source_url}\nprofiles = [\"developer\"]\n"
+    ));
+    std::fs::write(&config, text).unwrap();
+
+    let target = home.join(".local/bin/vesica");
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'vesica {CURRENT}'; exit 0; fi\nif [ \"$1\" = __update-relink ]; then exec \"{}\" \"$@\"; fi\nexit 64\n",
+        env!("CARGO_BIN_EXE_vesica")
+    );
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::write(&target, script).unwrap();
+    let mut perms = std::fs::metadata(&target).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+    std::fs::set_permissions(&target, perms).unwrap();
+
+    let clone_dir = temp.path().join("explicit-clones");
+    let clone_dir_text = clone_dir.to_str().unwrap();
+    isolated_update(
+        temp.path(),
+        &target,
+        "file:///must-not-download",
+        &home,
+        &[
+            "--tag",
+            &format!("v{CURRENT}"),
+            "--repos-dir",
+            clone_dir_text,
+        ],
+    )
+    .success()
+    .stdout(predicate::str::contains("Already up to date"));
+
+    assert!(
+        clone_dir.join("opt-in/.git").exists(),
+        "explicit --repos-dir must authorize the configured clone"
+    );
+    assert_eq!(
+        sourced_env(&home, "EX_REPOS"),
+        std::path::absolute(&clone_dir).unwrap().to_str().unwrap()
+    );
 }
 
 #[test]

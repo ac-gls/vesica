@@ -252,6 +252,24 @@ fn opencode_role_install_renders_files_and_tracks_generated_files_for_uninstall(
 }
 
 #[test]
+fn opencode_role_tools_list_is_rendered_as_a_restrictive_allowlist() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    install_shared(&home, None, "core", &fixture_home()).success();
+    let generated =
+        std::fs::read_to_string(home.join(".config/opencode/agents/ex-code-reviewer.md")).unwrap();
+    // Claude-style lists are allowlists: translate built-ins to OpenCode IDs and deny all else.
+    assert!(
+        generated.contains("tools:\n  '*': false\n  glob: true\n  grep: true\n  read: true\n"),
+        "{generated}"
+    );
+    assert!(
+        !generated.contains("- Read"),
+        "the list form must not reach OpenCode: {generated}"
+    );
+}
+
+#[test]
 fn opencode_role_install_refuses_user_collisions_and_preserves_modified_roles_on_uninstall() {
     let temp = tempfile::tempdir().unwrap();
     let shared = temp.path().join("shared");
