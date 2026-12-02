@@ -12,7 +12,7 @@
 #   --bootstrap-only        install the binary but do not run `vesica install`
 set -eu
 
-VERSION="${VESICA_VERSION:-${AGENT_HOME_VERSION:-v0.1.0-alpha.4}}"
+VERSION="${VESICA_VERSION:-${AGENT_HOME_VERSION:-v0.1.0-alpha.5}}"
 REPO="${VESICA_REPO:-${AGENT_HOME_REPO:-ac-gls/vesica}}"
 BIN_DIR="${VESICA_BIN_DIR:-${AGENT_HOME_BIN_DIR:-$HOME/.local/bin}}"
 ASSET="vesica-${VERSION}-x86_64-linux.tar.gz"
