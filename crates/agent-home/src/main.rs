@@ -2193,6 +2193,13 @@ where
     let options = Options { home_repo, profile };
     let resolved = resolve_home_repo(&options, root.as_deref())?;
     let vault = vault.or_else(|| resolved.local.vault.clone());
+    // Keep clone authorization separate from the directory exported to shells. A saved local path
+    // remains useful for environment generation during flagless re-link, but only a supplied
+    // --repos-dir / VESICA_REPOS_DIR opts into validating the path and planning clones.
+    let clone_repos_dir = repos_dir;
+    let export_repos_dir = clone_repos_dir
+        .as_ref()
+        .or(resolved.local.repos_dir.as_ref());
     if let Some(vault) = &vault {
         // Covers both ordinary install and the new-executable relink caller before
         // machine preparation, backups, actions or personal scaffolding.
@@ -2293,7 +2300,7 @@ where
         "export COPILOT_CUSTOM_INSTRUCTIONS_DIRS={}",
         shell_quote(&copilot_dirs)?
     ));
-    if let (false, Some(dir)) = (profile.profile == ah_core::Profile::Core, &repos_dir) {
+    if let (false, Some(dir)) = (profile.profile == ah_core::Profile::Core, export_repos_dir) {
         let dir = std::path::absolute(dir)
             .with_context(|| format!("cannot resolve --repos-dir {}", dir.display()))?;
         exports.push(shell_export(prefix, "REPOS", path_text(&dir)?)?);
@@ -2411,7 +2418,7 @@ where
     );
     // Install step 10: plan repository clones read-only, before any mutation, so an unusable
     // repos directory fails closed.
-    let repo_plan = match (&profile.profile, &repos_dir) {
+    let repo_plan = match (&profile.profile, &clone_repos_dir) {
         (ah_core::Profile::Core, _) => Err(
             "Repository cloning skipped: the core profile does not clone repositories".to_owned(),
         ),
@@ -2622,7 +2629,7 @@ where
         if let Some(v) = &vault {
             local.vault = Some(v.clone());
         }
-        if let Some(dir) = &repos_dir {
+        if let Some(dir) = &clone_repos_dir {
             local.repos_dir = Some(
                 std::path::absolute(dir)
                     .with_context(|| format!("cannot resolve --repos-dir {}", dir.display()))?,
