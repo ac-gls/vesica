@@ -4,7 +4,45 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ## [Unreleased]
 
+## [0.1.0-alpha.5] - 2026-12-02
+
+Fifth pre-release. Adds restrictive OpenCode role-tool allowlists, hermetic update
+regressions, and explicit separation between restoring a repository-directory export
+and authorizing repository clones. Includes the post-alpha.4 safety and recovery work
+merged through PR #53. Still intended for disposable trials; see the limits below.
+
+### Added
+- Legacy Claude-style role tool lists are converted to restrictive OpenCode
+  permissions: unspecified tools are denied and recognized tools are explicitly
+  allowed. Invalid names, empty entries and mapping collisions are rejected.
+- Deterministic permission-contract tests cover the effective rules using pinned
+  OpenCode v1.19.6 semantics; the OpenCode CLI itself is not run by that test.
+
+### Changed
+- Native OpenCode tool maps preserve exact keys and boolean values.
+- Update re-link restores the recorded repository directory to the shell environment
+  without treating it as clone authorization. Cloning remains explicit via
+  `--repos-dir` or its environment setting.
+- Update subprocess tests clear inherited Vesica, Agent Home and Git selectors.
+- All post-alpha.4 merged safety/recovery changes through main commit `23543b5` are included.
+
 ### Fixed
+- Tool-list parsing now rejects empty, unknown, malformed and colliding legacy names
+  rather than emitting an ineffective or permissive OpenCode configuration.
+- Update regressions prove flagless re-link does not plan clones and that an explicit
+  repository-directory option still authorizes cloning.
+
+### Verification
+- Local workspace: 452 tests passed; formatter and warning-denied Clippy passed.
+- Focused update and agent-wiring tests: 49 passed.
+- Release dry-run/build and published-release lifecycle verification will be run by
+  the tag-triggered GitHub Actions workflow.
+
+### Known limitations
+- Prototype release for disposable trials on native Linux x86_64; do not use on a
+  real home directory. The permission contract test is deterministic and does not
+  invoke OpenCode itself.
+
 - Local, unpublished safety remediation: exclusive atomic-file collision/failure coverage; original-mode/private-backup matrices; managed replacement ownership; absolute-root lifecycle and symlink-ancestor refusal; selected-vault and Git-selector isolation; share failure/retry preservation; personal writer containment; resumable uninstall checkpoints; configuration symlink refusal; and shared planner/lint parity.
 - Install prepares and syncs local-state persistence before unmanaged vault initialization, committing machine facts only after managed actions succeed. The non-root permission-denial regression now preserves the original vault inventory.
 - Update validates target type before execution, keeps equal-version dry-run nonmutating, invokes the verified new executable once, and guards binary plus installer-managed recovery across relink/acceptance/cleanup. Conflicts retain actionable recovery journals; this is not arbitrary crash recovery.
