@@ -1028,7 +1028,19 @@ fn report_excluded_asset(path: &std::path::Path) {
     );
 }
 
+/// Scan a root without applying personal-vault exclusions. Shared-home and generic scans include
+/// top-level `Team/`, preserving the existing `vault-scan` contract.
 pub fn scan_report(root: &std::path::Path) -> anyhow::Result<ScanReport> {
+    scan_report_with_team(root, true)
+}
+
+/// Scan a personal-vault root. Its top-level `Team/` entry is an external/shared home and is
+/// never traversed; all personal candidates retain the usual fail-closed scan behavior.
+pub fn scan_personal_vault_report(root: &std::path::Path) -> anyhow::Result<ScanReport> {
+    scan_report_with_team(root, false)
+}
+
+fn scan_report_with_team(root: &std::path::Path, include_team: bool) -> anyhow::Result<ScanReport> {
     use walkdir::WalkDir;
     let mut report = ScanReport {
         findings: Vec::new(),
@@ -1038,7 +1050,10 @@ pub fn scan_report(root: &std::path::Path) -> anyhow::Result<ScanReport> {
     for entry in WalkDir::new(root)
         .follow_links(false)
         .into_iter()
-        .filter_entry(|entry| !(entry.depth() == 1 && entry.file_name() == ".git"))
+        .filter_entry(|entry| {
+            !(entry.depth() == 1
+                && (entry.file_name() == ".git" || (!include_team && entry.file_name() == "Team")))
+        })
     {
         let entry = entry?;
         if entry.file_type().is_symlink() || !entry.file_type().is_file() {

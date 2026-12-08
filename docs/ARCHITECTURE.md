@@ -135,7 +135,7 @@ These are Linux/WSL development-container results. Installer fixtures simulate L
 `scripts/build-release.sh <tag>` builds the `x86_64-unknown-linux-musl` binary and checks that it's fully static: no `INTERP` segment and no `NEEDED` entries. It's static-PIE, which keeps ASLR; older `file` versions call that "dynamically linked". It also checks that the binary reports the tag's version. It packages `vesica-<tag>-x86_64-linux.tar.gz` reproducibly (commit timestamp, sorted entries, `gzip -n`) and writes `SHA256SUMS`. It refuses a tag that doesn't match the workspace version or `install.sh`'s default version.
 
 - CI `release-dry-run` runs `tests/release.sh` (artifact, checksum, static, bootstrap-install and mismatched-tag checks), then S7/S8 against the musl binary.
-- `.github/workflows/release.yml` runs on a `v*` tag: build, then a GitHub Release (a pre-release when the tag has a `-` suffix, with notes taken from that CHANGELOG section), then a `verify` job on Ubuntu 24.04 and 22.04 that bootstraps from the **published** release with `install.sh` and runs S7/S8 against that binary.
+- `.github/workflows/release.yml` runs on a `v*` tag: build the release artifact, create or validate a draft candidate from it, then run `verify` on Ubuntu 24.04 and 22.04 by bootstrapping from the same Actions build artifact and running S7/S8 against that candidate before publication. Only after both verification legs pass, `publish` downloads the draft assets and byte-compares the tarball and `SHA256SUMS` with the same build artifact, revalidates the tag-to-commit binding, and promotes the draft to a public GitHub Release (a pre-release when the tag has a `-` suffix, with notes taken from that CHANGELOG section).
 
 ## Known limitations
 

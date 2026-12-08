@@ -3378,6 +3378,20 @@ where
     let machine_root = machine_root(r)?;
     let managed_root = machine_root.join(".config/agent-home");
     validate_manifest_scope(&m, &machine_root, &managed_root)?;
+    // Validate all actions before touching any target, so a newer/unknown kind
+    // cannot fall through to generated-file deletion or leave a partial uninstall.
+    for (key, entry) in &m.entries {
+        if !matches!(
+            entry.kind.as_str(),
+            "symlink" | "generated-file" | "merged-file" | "managed-block" | "file"
+        ) {
+            anyhow::bail!(
+                "unsupported manifest entry kind {:?} for {key}; target and manifest were preserved; \
+                 use a Vesica version that supports this kind or ask the manifest owner to repair it",
+                entry.kind
+            );
+        }
+    }
     // Do not let atomic manifest persistence fail on a known collision after
     // uninstall has already removed managed links or restored user files.
     if !dry {
@@ -3485,6 +3499,50 @@ where
                             before_mutation(mutation_count, target)?;
                             if !preimage.matches(target)? {
                                 anyhow::bail!("uninstall target changed before mutation; preserving user changes: {}", target.display());
+                            }
+                            std::fs::remove_file(target)?;
+                        }
+                    }
+                }
+                "file" => {
+                    // Legacy manifests use `file` for generic file ownership. Keep
+                    // the old conservative consumer: only a regular, non-symlink
+                    // target with a matching recorded hash can be removed.
+                    let metadata = match std::fs::symlink_metadata(target) {
+                        Ok(metadata) => metadata,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                            println!("Skipped missing managed target: {key}");
+                            return Ok(());
+                        }
+                        Err(error) => return Err(error.into()),
+                    };
+                    if metadata.file_type().is_symlink() || !metadata.is_file() {
+                        println!("Skipped replaced managed target: {key}");
+                        retained.insert(key.clone(), entry.clone());
+                        return Ok(());
+                    }
+                    let verified = entry
+                        .installed_sha256
+                        .as_deref()
+                        .and_then(|expected| {
+                            std::fs::read(target)
+                                .ok()
+                                .map(|bytes| hex::encode(sha2::Sha256::digest(bytes)) == expected)
+                        })
+                        .unwrap_or(false);
+                    if !verified {
+                        println!("Skipped modified, missing or unverifiable: {key}");
+                        retained.insert(key.clone(), entry.clone());
+                    } else {
+                        println!("{}: {key}", if dry { "Would remove" } else { "Removing" });
+                        if !dry {
+                            mutation_count += 1;
+                            before_mutation(mutation_count, target)?;
+                            if !preimage.matches(target)? {
+                                anyhow::bail!(
+                                    "uninstall target changed before mutation; preserving user changes: {}",
+                                    target.display()
+                                );
                             }
                             std::fs::remove_file(target)?;
                         }
@@ -3764,44 +3822,10 @@ where
                         ah_core::action::atomic_replace_file(target, original.as_bytes())?;
                     }
                 }
-                _ => {
-                    let metadata = match std::fs::symlink_metadata(target) {
-                        Ok(metadata) => metadata,
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                            println!("Skipped missing managed target: {key}");
-                            return Ok(());
-                        }
-                        Err(error) => return Err(error.into()),
-                    };
-                    if metadata.file_type().is_symlink() || !metadata.is_file() {
-                        println!("Skipped replaced managed target: {key}");
-                        retained.insert(key.clone(), entry.clone());
-                        return Ok(());
-                    }
-                    let verified = entry
-                        .installed_sha256
-                        .as_deref()
-                        .and_then(|expected| {
-                            std::fs::read(target)
-                                .ok()
-                                .map(|bytes| hex::encode(sha2::Sha256::digest(bytes)) == expected)
-                        })
-                        .unwrap_or(false);
-                    if !verified {
-                        println!("Skipped modified, missing or unverifiable: {key}");
-                        retained.insert(key.clone(), entry.clone());
-                    } else {
-                        println!("{}: {key}", if dry { "Would remove" } else { "Removing" });
-                        if !dry {
-                            mutation_count += 1;
-                            before_mutation(mutation_count, target)?;
-                            if !preimage.matches(target)? {
-                                anyhow::bail!("uninstall target changed before mutation; preserving user changes: {}", target.display());
-                            }
-                            std::fs::remove_file(target)?;
-                        }
-                    }
-                }
+                kind => anyhow::bail!(
+                    "unsupported manifest entry kind {kind:?} for {key}; target and manifest were preserved; \
+                     use a Vesica version that supports this kind or ask the manifest owner to repair it"
+                ),
             }
             Ok(())
         })();
