@@ -79,16 +79,28 @@ jobs:
           printf '\n\n%s\n' "$commit_marker" >> dist/NOTES.md
           (cd dist && sha256sum -c SHA256SUMS)
 
-          release_endpoint="repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME"
-          if release_json=$(gh api "$release_endpoint" 2>/dev/null); then
-            jq -e --arg title "Vesica $GITHUB_REF_NAME" --argjson prerelease "$prerelease_json" \
-              --arg commit_marker "$commit_marker" \
-              '.draft == true and .name == $title and .prerelease == $prerelease and (.body | contains($commit_marker))' \
-              <<<"$release_json" >/dev/null || {
-                echo "existing release $GITHUB_REF_NAME is not the expected draft candidate" >&2
-                exit 1
-              }
+          release_endpoint="repos/$GITHUB_REPOSITORY/releases"
+          release_list_endpoint="$release_endpoint?per_page=100"
+          find_release() {
+            gh api "$release_list_endpoint" --paginate --slurp \
+              | jq --arg tag "$GITHUB_REF_NAME" '[.[][] | select(.tag_name == $tag)] | first // empty'
+          }
+          if release_json=$(find_release 2>/dev/null); then
+            [[ -n "$release_json" ]] || release_json="{}"
+            if [[ "$release_json" != "{}" ]]; then
+              jq -e --arg title "Vesica $GITHUB_REF_NAME" --argjson prerelease "$prerelease_json" \
+                --arg commit_marker "$commit_marker" \
+                '.draft == true and .name == $title and .prerelease == $prerelease and (.body | contains($commit_marker))' \
+                <<<"$release_json" >/dev/null || {
+                  echo "existing release $GITHUB_REF_NAME is not the expected draft candidate" >&2
+                  exit 1
+                }
+            fi
           else
+            echo "failed to list releases while looking for $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+          if [[ "$release_json" == "{}" ]]; then
             # Create the draft separately so retries can find it even if an upload later fails.
             gh release create "$GITHUB_REF_NAME" \
               --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
@@ -98,7 +110,8 @@ jobs:
           # Re-upload both assets on every attempt: --clobber repairs a partial earlier upload.
           gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
             "dist/$asset" dist/SHA256SUMS
-          release_json=$(gh api "$release_endpoint")
+          release_json=$(find_release)
+          [[ -n "$release_json" ]] || { echo "draft release $GITHUB_REF_NAME disappeared after upload" >&2; exit 1; }
           jq -e --arg title "Vesica $GITHUB_REF_NAME" --argjson prerelease "$prerelease_json" \
             --arg asset "$asset" --arg commit_marker "$commit_marker" \
             '.draft == true and .name == $title and .prerelease == $prerelease and
@@ -169,8 +182,11 @@ jobs:
           commit_marker="<!-- vesica-source-commit:${GITHUB_SHA} -->"
           prerelease_json=false
           case "$GITHUB_REF_NAME" in *-*) prerelease_json=true ;; esac
-          release_endpoint="repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME"
-          release_json=$(gh api "$release_endpoint")
+          release_endpoint="repos/$GITHUB_REPOSITORY/releases"
+          release_list_endpoint="$release_endpoint?per_page=100"
+          release_json=$(gh api "$release_list_endpoint" --paginate --slurp \
+            | jq --arg tag "$GITHUB_REF_NAME" '[.[][] | select(.tag_name == $tag)] | first // empty')
+          [[ -n "$release_json" ]] || { echo "no draft release found for $GITHUB_REF_NAME" >&2; exit 1; }
           release_id=$(jq -r --arg title "Vesica $GITHUB_REF_NAME" \
             --argjson prerelease "$prerelease_json" --arg commit_marker "$commit_marker" \
             'select(.draft == true and .name == $title and .prerelease == $prerelease and (.body | contains($commit_marker))) | .id' \

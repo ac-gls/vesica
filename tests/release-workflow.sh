@@ -29,7 +29,8 @@ verify = job("verify")
 publish = job("publish")
 
 assert re.search(r"(?m)^    needs: build\s*$", draft), "draft must wait for the artifact build"
-assert "releases/tags/$GITHUB_REF_NAME" in draft and "if release_json=" in draft, "staging must detect an existing release for safe retries"
+assert "releases" in draft and "per_page=100" in draft and "select(.tag_name == $tag)" in draft, "staging must search the releases collection because get-by-tag omits drafts"
+assert "find_release" in draft and "if release_json=$(find_release" in draft, "staging retries must find and validate an existing draft"
 assert ".draft == true" in draft and ".name == $title" in draft, "staging must reject non-draft or unexpected existing releases"
 assert "gh release create" in draft and "--draft" in draft, "candidate release must be created as a draft"
 assert "gh release upload" in draft and "--clobber" in draft, "retry must repair partial draft asset uploads"
@@ -54,6 +55,7 @@ assert re.search(r"(?m)^    needs: verify\s*$", publish), "public publication mu
 assert "actions/download-artifact@v4" in publish, "publication must compare against the exact build artifact"
 assert re.search(r"(?m)^          name: release\s*$", publish), "publication must download the verified artifact"
 assert "gh release download" in publish and "--pattern SHA256SUMS" in publish, "publication must re-fetch the draft assets"
+assert "releases" in publish and "per_page=100" in publish and "select(.tag_name == $tag)" in publish, "publication must find drafts through the releases collection"
 assert "[.assets[].name]" in publish and ".draft == true" in publish, "publication must confirm the draft and exact asset set"
 assert "cmp -s" in publish and "sha256sum -c SHA256SUMS" in publish, "publication must revalidate draft bytes and checksum"
 patch_at = publish.index("gh api --method PATCH")
