@@ -45,6 +45,7 @@ vesica uninstall --root "$TRIAL"
 ## Docs
 
 - [docs/ONBOARDING.md](docs/ONBOARDING.md): current behavior, compatibility names, local build and test.
+- [docs/PILOT_RECORD_TEMPLATE.md](docs/PILOT_RECORD_TEMPLATE.md): public-safe template for a private, per-run home-pilot record, owner decisions, separate approvals, and recovery/rollback planning. Copy to an approved private location before filling it; never place real pilot details or approvals in this public repo.
 - [TROUBLESHOOTING](docs/TROUBLESHOOTING.md): every refusal message, with its cause and fix.
 - [ARCHITECTURE](docs/ARCHITECTURE.md): crates, safety model, CI, release and known limitations.
 - [CHANGELOG](CHANGELOG.md)
