@@ -195,6 +195,27 @@ fn lint_accepts_the_fixture_home_from_the_cli() {
 }
 
 #[test]
+fn vault_scan_cli_preserves_shared_team_scanning() {
+    let temp = tempfile::tempdir().unwrap();
+    let marker = format!("ghp_{}", "A".repeat(36));
+    std::fs::create_dir_all(temp.path().join("Team")).unwrap();
+    std::fs::write(temp.path().join("Team/shared.md"), &marker).unwrap();
+
+    let output = Command::cargo_bin("vesica")
+        .unwrap()
+        .args(["vault-scan", "--path"])
+        .arg(temp.path())
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    let report = String::from_utf8_lossy(&output.stdout).to_string()
+        + &String::from_utf8_lossy(&output.stderr);
+    assert!(report.contains("Team/shared.md:1"), "{report}");
+    assert!(!report.contains(&marker), "{report}");
+}
+
+#[test]
 fn vault_scan_fails_on_secret_patterns_without_echoing_matched_values() {
     let temp = tempfile::tempdir().unwrap();
     let note = temp.path().join("note.md");
@@ -447,6 +468,53 @@ fn install_fails_closed_on_a_collision_without_creating_backups_or_other_changes
         1,
         "preflight failure must not leave backup artifacts"
     );
+}
+
+#[test]
+fn uninstall_rejects_unknown_manifest_entry_kind_before_mutation() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("home");
+    let config = root.join(".config/agent-home");
+    std::fs::create_dir_all(&config).unwrap();
+    let target = root.join("user-owned.txt");
+    let contents = b"user-owned content".to_vec();
+    std::fs::write(&target, &contents).unwrap();
+    let manifest_path = config.join("manifest.json");
+    let manifest = serde_json::json!({
+        "schema": 1,
+        "app_version": "test",
+        "shared_home": "",
+        "profile": "developer",
+        "entries": {
+            "unknown-entry": {
+                "kind": "future-action",
+                "target": target.display().to_string(),
+                "source": null,
+                "backup": null,
+                "original_sha256": null,
+                "installed_sha256": hex::encode(sha2::Sha256::digest(&contents))
+            }
+        }
+    });
+    std::fs::write(
+        &manifest_path,
+        serde_json::to_vec_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+    let original_manifest = std::fs::read(&manifest_path).unwrap();
+
+    Command::cargo_bin("vesica")
+        .unwrap()
+        .args(["uninstall", "--root"])
+        .arg(&root)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("unsupported manifest entry kind"))
+        .stderr(predicate::str::contains("future-action"))
+        .stderr(predicate::str::contains("unknown-entry"));
+
+    assert_eq!(std::fs::read(&target).unwrap(), contents);
+    assert_eq!(std::fs::read(&manifest_path).unwrap(), original_manifest);
 }
 
 #[test]

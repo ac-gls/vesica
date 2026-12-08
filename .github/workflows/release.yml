@@ -1,7 +1,11 @@
 name: release
 
-# Plan §5.5: tag vX.Y.Z[-pre] -> static x86_64 musl build -> tarball + SHA256SUMS -> GitHub Release,
-# then bootstrap from the published release on each supported distro and run S7/S8 against it.
+# Plan §5.5: tag vX.Y.Z[-pre] -> static x86_64 musl build -> draft release candidate ->
+# bootstrap + S7/S8 on each supported distro -> publish only after all verification passes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 on:
   push:
     tags: ["v*"]
@@ -14,6 +18,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Check release publication gate
+        run: bash tests/release-workflow.sh
       - name: Install toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - name: Build release artifact
@@ -33,7 +39,7 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  publish:
+  stage-draft:
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -43,20 +49,78 @@ jobs:
         with:
           name: release
           path: dist
-      - name: Create GitHub Release
+      - name: Create private draft release candidate
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           prerelease=()
-          case "$GITHUB_REF_NAME" in *-*) prerelease=(--prerelease) ;; esac
+          prerelease_json=false
+          case "$GITHUB_REF_NAME" in
+            *-*) prerelease=(--prerelease); prerelease_json=true ;;
+          esac
+          asset="vesica-${GITHUB_REF_NAME}-x86_64-linux.tar.gz"
+          commit_marker="<!-- vesica-source-commit:${GITHUB_SHA} -->"
+          resolve_tag_commit() {
+            local tag_json object_type object_sha
+            tag_json=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME")
+            object_type=$(jq -r '.object.type' <<<"$tag_json")
+            object_sha=$(jq -r '.object.sha' <<<"$tag_json")
+            while [[ "$object_type" == tag ]]; do
+              tag_json=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$object_sha")
+              object_type=$(jq -r '.object.type' <<<"$tag_json")
+              object_sha=$(jq -r '.object.sha' <<<"$tag_json")
+            done
+            [[ "$object_type" == commit ]] || { echo "tag does not resolve to a commit" >&2; return 1; }
+            printf '%s\n' "$object_sha"
+          }
+          tag_commit=$(resolve_tag_commit)
+          [[ "$tag_commit" == "$GITHUB_SHA" ]] || { echo "tag $GITHUB_REF_NAME no longer points to this run's commit" >&2; exit 1; }
+          printf '\n\n%s\n' "$commit_marker" >> dist/NOTES.md
           (cd dist && sha256sum -c SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Vesica $GITHUB_REF_NAME" --notes-file dist/NOTES.md "${prerelease[@]}" \
-            dist/vesica-*-x86_64-linux.tar.gz dist/SHA256SUMS
+
+          release_endpoint="repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME"
+          if release_json=$(gh api "$release_endpoint" 2>/dev/null); then
+            jq -e --arg title "Vesica $GITHUB_REF_NAME" --argjson prerelease "$prerelease_json" \
+              --arg commit_marker "$commit_marker" \
+              '.draft == true and .name == $title and .prerelease == $prerelease and (.body | contains($commit_marker))' \
+              <<<"$release_json" >/dev/null || {
+                echo "existing release $GITHUB_REF_NAME is not the expected draft candidate" >&2
+                exit 1
+              }
+          else
+            # Create the draft separately so retries can find it even if an upload later fails.
+            gh release create "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+              --title "Vesica $GITHUB_REF_NAME" --notes-file dist/NOTES.md "${prerelease[@]}"
+          fi
+
+          # Re-upload both assets on every attempt: --clobber repairs a partial earlier upload.
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
+            "dist/$asset" dist/SHA256SUMS
+          release_json=$(gh api "$release_endpoint")
+          jq -e --arg title "Vesica $GITHUB_REF_NAME" --argjson prerelease "$prerelease_json" \
+            --arg asset "$asset" --arg commit_marker "$commit_marker" \
+            '.draft == true and .name == $title and .prerelease == $prerelease and
+             (.body | contains($commit_marker)) and
+             ([.assets[].name] | sort) == ([$asset, "SHA256SUMS"] | sort)' \
+            <<<"$release_json" >/dev/null || {
+              echo "draft release $GITHUB_REF_NAME has unexpected metadata or assets" >&2
+              exit 1
+            }
+
+          candidate_check=$(mktemp -d)
+          trap 'rm -rf "$candidate_check"' EXIT
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --pattern "$asset" --pattern SHA256SUMS --dir "$candidate_check"
+          cmp -s "dist/$asset" "$candidate_check/$asset" || { echo "draft asset differs from build artifact" >&2; exit 1; }
+          cmp -s dist/SHA256SUMS "$candidate_check/SHA256SUMS" || { echo "draft checksum manifest differs from build artifact" >&2; exit 1; }
+          (cd "$candidate_check" && sha256sum -c SHA256SUMS)
 
   verify:
-    needs: publish
+    needs: stage-draft
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -64,10 +128,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Bootstrap from the published release (download + checksum)
-        run: VESICA_VERSION="$GITHUB_REF_NAME" VESICA_BIN_DIR="$RUNNER_TEMP/bin" sh install.sh --bootstrap-only
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: dist
+      - name: Bootstrap from the unpublished release candidate (download + checksum)
+        run: |
+          VESICA_VERSION="$GITHUB_REF_NAME" VESICA_BIN_DIR="$RUNNER_TEMP/bin" \
+            sh install.sh --from-file "dist/vesica-${GITHUB_REF_NAME}-x86_64-linux.tar.gz" --bootstrap-only
       - run: '"$RUNNER_TEMP/bin/vesica" --version'
-      - name: S7/S8 lifecycle against the released binary
+      - name: S7/S8 lifecycle against the release candidate binary
         env:
           VESICA_BIN: ${{ runner.temp }}/bin/vesica
           VESICA_REQUIRE_NATIVE: "1"
@@ -78,3 +148,60 @@ jobs:
         with:
           name: release-evidence-${{ matrix.os }}
           path: ${{ runner.temp }}/release-evidence-${{ matrix.os }}.md
+          if-no-files-found: warn
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: dist
+      - name: Revalidate draft assets and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          asset="vesica-${GITHUB_REF_NAME}-x86_64-linux.tar.gz"
+          commit_marker="<!-- vesica-source-commit:${GITHUB_SHA} -->"
+          prerelease_json=false
+          case "$GITHUB_REF_NAME" in *-*) prerelease_json=true ;; esac
+          release_endpoint="repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME"
+          release_json=$(gh api "$release_endpoint")
+          release_id=$(jq -r --arg title "Vesica $GITHUB_REF_NAME" \
+            --argjson prerelease "$prerelease_json" --arg commit_marker "$commit_marker" \
+            'select(.draft == true and .name == $title and .prerelease == $prerelease and (.body | contains($commit_marker))) | .id' \
+            <<<"$release_json")
+          [[ -n "$release_id" ]] || { echo "no matching draft release found for $GITHUB_REF_NAME" >&2; exit 1; }
+          jq -e --arg asset "$asset" \
+            '([.assets[].name] | sort) == ([$asset, "SHA256SUMS"] | sort)' \
+            <<<"$release_json" >/dev/null || { echo "draft release has unexpected assets" >&2; exit 1; }
+
+          candidate_check=$(mktemp -d)
+          trap 'rm -rf "$candidate_check"' EXIT
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --pattern "$asset" --pattern SHA256SUMS --dir "$candidate_check"
+          cmp -s "dist/$asset" "$candidate_check/$asset" || { echo "draft asset differs from verified build artifact" >&2; exit 1; }
+          cmp -s dist/SHA256SUMS "$candidate_check/SHA256SUMS" || { echo "draft checksum manifest differs from build artifact" >&2; exit 1; }
+          (cd "$candidate_check" && sha256sum -c SHA256SUMS)
+
+          resolve_tag_commit() {
+            local tag_json object_type object_sha
+            tag_json=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME")
+            object_type=$(jq -r '.object.type' <<<"$tag_json")
+            object_sha=$(jq -r '.object.sha' <<<"$tag_json")
+            while [[ "$object_type" == tag ]]; do
+              tag_json=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$object_sha")
+              object_type=$(jq -r '.object.type' <<<"$tag_json")
+              object_sha=$(jq -r '.object.sha' <<<"$tag_json")
+            done
+            [[ "$object_type" == commit ]] || { echo "tag does not resolve to a commit" >&2; return 1; }
+            printf '%s\n' "$object_sha"
+          }
+          tag_commit=$(resolve_tag_commit)
+          [[ "$tag_commit" == "$GITHUB_SHA" ]] || { echo "tag $GITHUB_REF_NAME moved after verification" >&2; exit 1; }
+          # Keep this promotion adjacent to the final asset and tag verification above.
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$release_id" -F draft=false >/dev/null

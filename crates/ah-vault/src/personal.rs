@@ -105,6 +105,32 @@ fn require_real_directory(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// New personal directories are private by default. Existing/adopted directories are never
+/// chmodded; the mode is applied atomically by the platform's directory creation operation.
+fn create_private_directory(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.mode(0o700).create(path)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir(path)
+    }
+}
+
+/// Create only the final vault root privately; missing parent directories are not vault content.
+fn create_private_root(path: &Path) -> std::io::Result<()> {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    create_private_directory(path)
+}
+
 /// Check every existing path component without following symlinks. Missing suffixes are allowed
 /// during preflight because init/fix may create them later.
 fn validate_directory_chain(root: &Path, relative: &Path) -> anyhow::Result<()> {
@@ -169,8 +195,10 @@ pub fn init(vault: &Path, date: &str, dry_run: bool) -> anyhow::Result<Vec<Vault
         .collect();
     changes.push(VaultChange::GitInit);
     if !dry_run {
-        std::fs::create_dir_all(vault)
-            .with_context(|| format!("cannot create {}", vault.display()))?;
+        if !exists(vault) {
+            create_private_root(vault)
+                .with_context(|| format!("cannot create private vault {}", vault.display()))?;
+        }
         apply(vault, date, &changes)?;
     }
     Ok(changes)
@@ -248,7 +276,7 @@ fn apply(vault: &Path, date: &str, changes: &[VaultChange]) -> anyhow::Result<()
                         anyhow::bail!("invalid vault directory path {name}");
                     };
                     current.push(component);
-                    match std::fs::create_dir(&current) {
+                    match create_private_directory(&current) {
                         Ok(()) => {}
                         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                             require_real_directory(&current)?;
@@ -275,7 +303,11 @@ fn apply(vault: &Path, date: &str, changes: &[VaultChange]) -> anyhow::Result<()
                 std::fs::write(&path, text)?;
             }
             VaultChange::GitInit => {
-                git_isolated(vault, &["init", "-q", "--initial-branch=main"])?;
+                git_isolated_private(vault, &["init", "-q", "--initial-branch=main"])?;
+                git_isolated_private(
+                    vault,
+                    &["config", "--local", "core.sharedRepository", "false"],
+                )?;
             }
             VaultChange::Kept(_) => {}
         }
@@ -286,9 +318,14 @@ fn apply(vault: &Path, date: &str, changes: &[VaultChange]) -> anyhow::Result<()
 /// Create a file that must not exist yet (also refuses to follow a dangling symlink).
 fn write_new(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     use std::io::Write;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
         .open(path)
         .with_context(|| format!("{} already exists or cannot be created", path.display()))?;
     file.write_all(bytes)?;
@@ -546,8 +583,11 @@ pub fn new_note(vault: &Path, note: &LedgerNote) -> anyhow::Result<String> {
             }
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                std::fs::create_dir(&parent).with_context(|| {
-                    format!("cannot create ledger directory {}", parent.display())
+                create_private_directory(&parent).with_context(|| {
+                    format!(
+                        "cannot create private ledger directory {}",
+                        parent.display()
+                    )
                 })?;
             }
             Err(error) => return Err(error.into()),
@@ -661,10 +701,14 @@ pub fn snapshot(vault: &Path, message: &str) -> anyhow::Result<SnapshotOutcome> 
 
 /// Git with the person's own configuration (identity, hooks), no prompts.
 fn git_user(dir: &Path, args: &[&str]) -> anyhow::Result<String> {
-    crate::git::user(dir, args)
+    crate::git::user_private(dir, args)
 }
 
 /// Git isolated from user and system configuration, for structural checks.
 fn git_isolated(dir: &Path, args: &[&str]) -> anyhow::Result<String> {
     crate::git::isolated(dir, args)
+}
+
+fn git_isolated_private(dir: &Path, args: &[&str]) -> anyhow::Result<String> {
+    crate::git::isolated_private(dir, args)
 }

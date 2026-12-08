@@ -304,6 +304,87 @@ fn absent_managed_target_kind_matrix_is_idempotent_without_stale_ownership() {
 }
 
 #[test]
+fn legacy_file_kind_requires_a_matching_regular_file_before_removal() {
+    use sha2::Digest;
+
+    fn write_manifest(root: &Path, target: &Path) {
+        let config = root.join(".config/agent-home");
+        std::fs::create_dir_all(&config).unwrap();
+        let mut manifest = serde_json::json!({
+            "schema": 1,
+            "app_version": "test",
+            "shared_home": "",
+            "profile": "developer",
+            "entries": {}
+        });
+        manifest["entries"][target.to_str().unwrap()] = serde_json::json!({
+            "kind": "file",
+            "target": target.to_string_lossy().to_string(),
+            "source": null,
+            "backup": null,
+            "original_sha256": null,
+            "installed_sha256": hex::encode(sha2::Sha256::digest(b"owned bytes"))
+        });
+        std::fs::write(
+            config.join("manifest.json"),
+            serde_json::to_vec_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+    }
+
+    for (case, contents, removed) in [
+        ("matching", b"owned bytes".as_slice(), true),
+        ("modified", b"user changes".as_slice(), false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("home");
+        std::fs::create_dir_all(&root).unwrap();
+        let target = root.join("legacy.txt");
+        std::fs::write(&target, contents).unwrap();
+        write_manifest(&root, &target);
+
+        uninstall(&root);
+
+        assert_eq!(target.exists(), !removed, "{case}");
+        if !removed {
+            assert_eq!(std::fs::read(&target).unwrap(), contents, "{case}");
+            assert_eq!(
+                manifest(&root)["entries"][target.to_str().unwrap()]["kind"],
+                "file",
+                "modified legacy ownership must remain recorded"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("home");
+        std::fs::create_dir_all(&root).unwrap();
+        let referent = root.join("referent.txt");
+        let target = root.join("legacy.txt");
+        std::fs::write(&referent, b"owned bytes").unwrap();
+        symlink(&referent, &target).unwrap();
+        write_manifest(&root, &target);
+
+        uninstall(&root);
+
+        assert!(
+            target.is_symlink(),
+            "legacy file kind must not remove links"
+        );
+        assert_eq!(std::fs::read(&referent).unwrap(), b"owned bytes");
+        assert_eq!(
+            manifest(&root)["entries"][target.to_str().unwrap()]["kind"],
+            "file",
+            "replacement link ownership must remain recorded"
+        );
+    }
+}
+
+#[test]
 fn later_uninstall_read_error_keeps_exact_pending_ownership_and_retry_completes() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("home");
