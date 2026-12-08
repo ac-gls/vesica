@@ -4,6 +4,31 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ## [Unreleased]
 
+## [0.1.0-alpha.7] - 2026-12-08
+
+Seventh pre-release. Includes PR #57, which fixes draft release discovery for
+tag-triggered candidate verification. The previously pushed alpha.6 tag still
+points to the workflow before this repair, so its failed candidate was not
+published; this version uses a new protected tag and must pass the complete
+tag-triggered verification before publication. This release does not approve a
+real-home pilot.
+
+### Fixed
+- Locate unpublished release candidates through the releases collection,
+  selecting the exact tag for stage retries and final promotion.
+- Keep the existing draft metadata, artifact identity, checksums and tag-commit
+  checks while recovering safely from an interrupted upload.
+
+### Verification
+- Tag-triggered candidate bootstrap and native S7/S8 lifecycle checks on Ubuntu
+  22.04 and 24.04 are required before publication; no alpha.7 candidate run has
+  occurred yet.
+
+### Known limitations
+- Prototype for disposable trials only; no real-home pilot is authorized by a
+  published release. Private Team-home bootstrap and Foundry/Herdr integration
+  remain incomplete pending owner review.
+
 ## [0.1.0-alpha.6] - 2026-12-08
 
 Sixth pre-release. Includes the supervised-readiness changes merged in PR #55,
