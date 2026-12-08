@@ -4,6 +4,45 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ## [Unreleased]
 
+## [0.1.0-alpha.6] - 2026-12-08
+
+Sixth pre-release. Includes the supervised-readiness changes merged in PR #55,
+including the `serde_json` security update. Remains for disposable trials only;
+this release does not approve a real-home pilot.
+
+### Added
+- Release publication stages a private draft candidate, verifies the exact
+  built artifact with S7/S8 on Ubuntu 24.04 and 22.04, then publishes only
+  after both lifecycle legs pass.
+- Regression coverage for the release publication gate, personal-vault Git
+  metadata privacy, secret-scan scope, and fail-closed handling of unknown
+  uninstall manifest entry kinds.
+
+### Changed
+- Personal-vault Git metadata is kept private without changing permissions on
+  adopted vault content; shared-repository configuration is preserved.
+- Uninstall now rejects unsupported manifest entry kinds before mutation and
+  handles legacy `file` entries conservatively.
+- Update the locked `serde_json` dependency to 1.0.157 to address RustSec
+  advisories RUSTSEC-2026-0649, RUSTSEC-2026-0650, and RUSTSEC-2026-0659.
+- Clarify disposable-only use, recovery limitations, and the separate human
+  approval and tag-triggered evidence gates for any real-home pilot.
+
+### Verification
+- Pull request checks passed for the exact reviewed head, including workspace
+  tests, Clippy, ShellCheck, content guard, supply-chain audit, release dry-run,
+  and native lifecycle checks on Ubuntu 22.04 and 24.04.
+- Post-merge CI passed on the published source commit; this alone is not the
+  release-candidate verification required by the pilot checklist.
+- The tag-triggered release workflow must verify the candidate artifact before
+  publication. A published release still does not authorize real-home use.
+
+### Known limitations
+- Prototype release for disposable trials on native Linux x86_64; do not use on
+  a real home directory without completing the separate private approval gates.
+- Private team-home bootstrap and Foundry/Herdr integrations remain unimplemented;
+  whether these block a specific pilot requires owner review.
+
 ## [0.1.0-alpha.5] - 2026-12-02
 
 Fifth pre-release. Adds restrictive OpenCode role-tool allowlists, hermetic update
