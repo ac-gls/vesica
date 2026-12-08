@@ -5,16 +5,17 @@ team rules, shared skills and repository pointers come from a separate, private 
 repository, and each developer's personal vault stays private. This repository holds only the
 tool. The CI content guard keeps team content out of it.
 
-> **Pre-release prototype (`v0.1.0-alpha.5`).** Validated on native Linux x86_64 (Ubuntu 24.04
-> and 22.04). Provides the current installer, vault and shared-home workflows; some of the
-> intended integrations remain unimplemented. **Do not use it on your real home directory yet.**
+> **Pre-release prototype (`v0.1.0-alpha.6`).** Validated on native Linux x86_64 (Ubuntu 24.04
+> and 22.04). Includes guarded uninstall, personal-vault metadata privacy, and release-candidate
+> verification before publication. Private shared-home bootstrap and Foundry/Herdr integrations
+> remain unimplemented. **Do not use it on a real home directory.**
 > Try it with a disposable `--root`.
 
 ## Quick start (disposable trial)
 
 ```bash
 # Install the binary only (downloads the release and verifies SHA256SUMS; no sudo).
-curl -fsSL https://raw.githubusercontent.com/ac-gls/vesica/v0.1.0-alpha.5/install.sh | sh -s -- --bootstrap-only
+curl -fsSL https://raw.githubusercontent.com/ac-gls/vesica/v0.1.0-alpha.6/install.sh | sh -s -- --bootstrap-only
 
 # Point at a local checkout of your team's shared home and a throwaway root.
 SHARED=/path/to/shared-home-checkout
