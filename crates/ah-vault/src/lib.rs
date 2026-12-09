@@ -924,7 +924,7 @@ fn credential_assignment_pattern() -> &'static regex::Regex {
     static PATTERN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     PATTERN.get_or_init(|| {
         regex::Regex::new(
-            r"(?i)\b(password|client_secret|api_key)\s*[:=]\s*([^\s#;]{8,}|kv_get\s*\()",
+            r"(?i)\b(password|client_secret|api_key)\s*[:=]\s*(kv_get\s*\(|[^\s#]{8,})",
         )
         .expect("valid credential assignment pattern")
     })
