@@ -602,6 +602,7 @@ fn open_pr_pushes_branch_and_reports_verified_pull_request_metadata() {
     for mode in [
         "ok",
         "single-branch",
+        "wrong-head",
         "unauth",
         "missing",
         "create-fail",
@@ -692,7 +693,7 @@ fn open_pr_pushes_branch_and_reports_verified_pull_request_metadata() {
             std::fs::write(
                 &gh,
                 format!(
-                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$1 $2\" = 'auth status' ]; then [ \"${{GH_MODE:-ok}}\" != 'unauth' ] || exit 5; [ \"${{GH_MODE:-ok}}\" != 'token-auth' ] || [ -n \"${{GH_TOKEN:-}}\" ] || exit 5; exit 0; fi\nif [ \"$1 $2\" = 'pr create' ]; then [ \"${{GH_MODE:-ok}}\" != 'create-fail' ] || exit 5; printf '%s\\n' 'https://github.com/ac-gls/shared-home/pull/17'; exit 0; fi\nif [ \"$1 $2\" = 'pr view' ]; then [ \"${{GH_MODE:-ok}}\" != 'view-fail' ] || exit 6; sha=$(git --git-dir='{}' rev-parse refs/heads/share/cache); if [ \"${{GH_MODE:-ok}}\" = 'malformed' ]; then printf '%s\\n' '{{'; else printf '{{\"number\":17,\"url\":\"https://github.com/ac-gls/shared-home/pull/17\",\"state\":\"OPEN\",\"baseRefName\":\"main\",\"headRefName\":\"share/cache\",\"headRefOid\":\"%s\"}}\\n' \"$sha\"; fi; exit 0; fi\nexit 9\n",
+                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$1 $2\" = 'auth status' ]; then [ \"${{GH_MODE:-ok}}\" != 'unauth' ] || exit 5; [ \"${{GH_MODE:-ok}}\" != 'token-auth' ] || [ -n \"${{GH_TOKEN:-}}\" ] || exit 5; exit 0; fi\nif [ \"$1 $2\" = 'pr create' ]; then [ \"${{GH_MODE:-ok}}\" != 'create-fail' ] || exit 5; printf '%s\\n' 'https://github.com/ac-gls/shared-home/pull/17'; exit 0; fi\nif [ \"$1 $2\" = 'pr view' ]; then [ \"${{GH_MODE:-ok}}\" != 'view-fail' ] || exit 6; sha=$(git --git-dir='{}' rev-parse refs/heads/share/cache); if [ \"${{GH_MODE:-ok}}\" = 'wrong-head' ]; then sha=0000000000000000000000000000000000000000; fi; if [ \"${{GH_MODE:-ok}}\" = 'malformed' ]; then printf '%s\\n' '{{'; else printf '{{\"number\":17,\"url\":\"https://github.com/ac-gls/shared-home/pull/17\",\"state\":\"OPEN\",\"baseRefName\":\"main\",\"headRefName\":\"share/cache\",\"headRefOid\":\"%s\"}}\\n' \"$sha\"; fi; exit 0; fi\nexit 9\n",
                     receipt.display(),
                     bare.display()
                 ),
@@ -809,6 +810,9 @@ fn open_pr_pushes_branch_and_reports_verified_pull_request_metadata() {
                     "expected pushed branch: {stderr}"
                 );
                 assert!(stderr.contains("was pushed"), "{stderr}");
+                if mode == "wrong-head" {
+                    assert!(stderr.contains("PR is not verified"), "{stderr}");
+                }
             }
         }
         if mode == "bad-origin" || mode == "mismatched-pushurl" || mode == "multiple-pushurls" {
@@ -842,7 +846,12 @@ fn open_pr_pushes_branch_and_reports_verified_pull_request_metadata() {
             assert!(calls.contains("auth status"), "{calls}");
             assert!(calls.contains("pr create"), "{calls}");
         }
-        if mode == "ok" || mode == "single-branch" || mode == "view-fail" || mode == "malformed" {
+        if mode == "ok"
+            || mode == "single-branch"
+            || mode == "wrong-head"
+            || mode == "view-fail"
+            || mode == "malformed"
+        {
             assert!(calls.contains("pr view"), "{calls}");
         }
     }
