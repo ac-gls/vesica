@@ -1518,7 +1518,9 @@ fn share(o: ShareOptions) -> Result<()> {
             .map(str::trim)
             .filter(|line| !line.is_empty())
             .collect();
-        if push_urls.len() != 1 || github_repo_from_remote(push_urls[0])? != repo {
+        if push_urls.len() != 1
+            || !github_repo_from_remote(push_urls[0])?.eq_ignore_ascii_case(&repo)
+        {
             anyhow::bail!("--open-pr requires exactly one origin push URL matching the GitHub fetch repository; no branch was pushed and no PR was opened");
         }
         let gh = |args: &[&str]| {
