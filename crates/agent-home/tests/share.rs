@@ -721,7 +721,7 @@ fn open_pr_pushes_branch_and_reports_verified_pull_request_metadata() {
             .env_remove("GH_ENTERPRISE_TOKEN")
             .env_remove("GITHUB_ENTERPRISE_TOKEN")
             .env_remove("PATH")
-            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("PATH", &bin)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("AGENT_HOME_ROOT", fixture._temp.path().join("machine"))
