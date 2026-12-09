@@ -935,8 +935,8 @@ fn is_secret_line(line: &str) -> bool {
         .iter()
         .any(|pattern| pattern.is_match(line))
         || credential_assignment_pattern()
-            .captures(line)
-            .is_some_and(|captures| {
+            .captures_iter(line)
+            .any(|captures| {
                 let value = captures
                     .get(2)
                     .expect("pattern captures its value")
