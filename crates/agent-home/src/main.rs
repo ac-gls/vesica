@@ -1526,7 +1526,7 @@ fn share(o: ShareOptions) -> Result<()> {
             command.current_dir(&shared).args(args);
             command.output().context("starting gh")
         };
-        let auth = gh(&["auth", "status"])
+        let auth = gh(&["auth", "status", "--active", "--hostname", "github.com"])
             .context("checking GitHub CLI authentication before push; no branch was pushed")?;
         if !auth.status.success() {
             anyhow::bail!(
