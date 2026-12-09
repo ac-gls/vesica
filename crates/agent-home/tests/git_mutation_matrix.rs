@@ -186,14 +186,26 @@ impl Fixture {
     }
 
     fn remote(&self) -> (PathBuf, PathBuf) {
+        self.remote_with_github_origin(false)
+    }
+
+    fn remote_with_github_origin(&self, github_origin: bool) -> (PathBuf, PathBuf) {
         let remote = self.temp.path().join("remote.git");
         let seed = self.temp.path().join("seed");
         std::fs::create_dir(&remote).unwrap();
         git(&remote, &["init", "--bare", "-q", "-b", "main"]);
-        git(
-            &self.shared,
-            &["remote", "add", "origin", remote.to_str().unwrap()],
-        );
+        let origin = if github_origin {
+            "https://github.com/ac-gls/shared-home.git"
+        } else {
+            remote.to_str().unwrap()
+        };
+        git(&self.shared, &["remote", "add", "origin", origin]);
+        if github_origin {
+            git(
+                &self.shared,
+                &["config", "remote.origin.pushurl", remote.to_str().unwrap()],
+            );
+        }
         git(
             &self.shared,
             &["push", "-q", "-u", "origin", "HEAD:refs/heads/main"],
@@ -411,17 +423,47 @@ fn cli_team_status_and_pull_ignore_each_git_selector_and_combination() {
 
 #[test]
 fn cli_share_and_open_pr_push_ignore_each_git_selector_and_combination() {
-    // The actual --open-pr implementation only pushes and prints a gh instruction;
-    // it does not launch gh. Every remote here is an independent local bare fixture.
+    // Each pushed fixture has a GitHub-shaped origin and a fake authenticated gh;
+    // all pushes still terminate at that fixture's local bare repository.
     for push in [false, true] {
         for scenario in 0..7 {
             let fixture = Fixture::new();
-            let remote = push.then(|| fixture.remote().0);
+            let remote = push.then(|| fixture.remote_with_github_origin(true).0);
+            if push {
+                let remote_path = remote.as_ref().unwrap();
+                let bin = fixture.temp.path().join("bin");
+                std::fs::create_dir(&bin).unwrap();
+                let git_shim = bin.join("git");
+                std::fs::write(
+                    &git_shim,
+                    "#!/bin/sh\ncase \"$*\" in *\"remote get-url --push --all origin\"*) echo 'https://github.com/ac-gls/shared-home.git'; exit 0;; esac\nexec /usr/bin/git \"$@\"\n",
+                )
+                .unwrap();
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&git_shim, std::fs::Permissions::from_mode(0o700))
+                    .unwrap();
+                let gh = bin.join("gh");
+                std::fs::write(
+                    &gh,
+                    format!("#!/bin/sh\nif [ \"$1 $2\" = 'auth status' ]; then exit 0; fi\nif [ \"$1 $2\" = 'pr create' ]; then echo 'https://github.com/ac-gls/shared-home/pull/17'; exit 0; fi\nif [ \"$1 $2\" = 'pr view' ]; then sha=$(git --git-dir='{}' rev-parse refs/heads/share/note); printf '{{\"number\":17,\"url\":\"https://github.com/ac-gls/shared-home/pull/17\",\"state\":\"OPEN\",\"baseRefName\":\"main\",\"headRefName\":\"share/note\",\"headRefOid\":\"%s\"}}\\n' \"$sha\"; exit 0; fi\nexit 9\n", remote_path.display()),
+                )
+                .unwrap();
+                std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
+            }
             std::fs::write(fixture.vault.join("note.md"), NOTE).unwrap();
             std::fs::write(fixture.vault.join("pointer.md"), "See [[note]].\n").unwrap();
             let before = tree(&fixture.other);
             let main = git(&fixture.shared, &["rev-parse", "refs/heads/main"]);
             let mut command = fixture.cli(&["share"]);
+            if push {
+                command.env(
+                    "PATH",
+                    format!(
+                        "{}:/usr/bin:/bin",
+                        fixture.temp.path().join("bin").display()
+                    ),
+                );
+            }
             command
                 .arg(fixture.vault.join("note.md"))
                 .arg("--home-repo")
@@ -455,7 +497,8 @@ fn cli_share_and_open_pr_push_ignore_each_git_selector_and_combination() {
                 b"See [[Team/Knowledge/Architecture/note]].\n"
             );
             if let Some(remote) = remote {
-                assert!(stdout.contains("Pushed share/note"));
+                assert!(stdout.contains("Opened and verified PR #17"));
+                assert!(stdout.contains("https://github.com/ac-gls/shared-home/pull/17"));
                 assert_eq!(
                     git(&remote, &["rev-parse", "refs/heads/share/note"]),
                     git(&fixture.shared, &["rev-parse", "HEAD"])

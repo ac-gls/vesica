@@ -90,12 +90,11 @@ always person-invoked (plan §5.6, D26). The properties that matter:
   `--drop-unresolved-links` keeps its text. Inbound personal links to the promoted note become
   `[[Team/…]]`.
 - **Gate.** `lint_shared_home` and `scan_secrets` run against the staged tree before the commit.
-- **Transport.** The command never pushes; `--open-pr` pushes the branch and leaves PR creation to
-  `gh`. Real submission is not exercised in tests.
+- **Transport.** The branch is pushed only with `--open-pr`; the command checks `gh` authentication before pushing, opens a PR against `main`, and reads back the open PR metadata to verify its base, branch, and pushed SHA. Real GitHub submission is not exercised in tests; fixture tests use executable fake `gh` and local bare remotes.
 
 ## Git usage
 
-Git subprocesses use `crates/ah-vault/src/git.rs` to remove inherited repository/index/object selectors. `isolated` blanks system/global config; `user` retains identity/hooks for commits. Mutators validate effective Git storage and refuse linked-worktree mutations; read-only linked-worktree inspection is supported. `share --open-pr` explicitly pushes the branch and prints instructions; it does not create a PR. Tests use local bare remotes only.
+Git subprocesses use `crates/ah-vault/src/git.rs` to remove inherited repository/index/object selectors. `isolated` blanks system/global config; `user` retains identity/hooks for commits. Mutators validate effective Git storage and refuse linked-worktree mutations; read-only linked-worktree inspection is supported. `share --open-pr` explicitly pushes and opens a PR through `gh`, then verifies the URL/state/base/head/pushed SHA. Tests use fake `gh` executables and local bare remotes only.
 
 ## Safety and transaction
 
