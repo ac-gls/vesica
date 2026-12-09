@@ -923,8 +923,10 @@ fn secret_patterns() -> &'static [regex::Regex] {
 fn credential_assignment_pattern() -> &'static regex::Regex {
     static PATTERN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     PATTERN.get_or_init(|| {
-        regex::Regex::new(r"(?i)\b(password|client_secret|api_key)\s*[:=]\s*([^\s#]{8,})")
-            .expect("valid credential assignment pattern")
+        regex::Regex::new(
+            r"(?i)\b(password|client_secret|api_key)\s*[:=]\s*([^\s#;]{8,}|kv_get\s*\()",
+        )
+        .expect("valid credential assignment pattern")
     })
 }
 
@@ -937,26 +939,47 @@ fn is_secret_line(line: &str) -> bool {
         || credential_assignment_pattern()
             .captures_iter(line)
             .any(|captures| {
-                let value = captures
-                    .get(2)
-                    .expect("pattern captures its value")
-                    .as_str();
+                let value = &line[captures.get(2).expect("pattern captures its value").start()..];
                 !is_key_vault_lookup(value)
             })
 }
 
 fn is_key_vault_lookup(value: &str) -> bool {
-    let value = value.trim_start();
-    let Some(end) = value
-        .char_indices()
-        .take_while(|(_, ch)| ch.is_ascii_alphanumeric() || *ch == '_' || *ch == '.')
-        .last()
-        .map(|(index, ch)| index + ch.len_utf8())
-    else {
+    let Some(arguments) = value.strip_prefix("kv_get") else {
         return false;
     };
-    let identifier = &value[..end];
-    identifier == "kv_get" && value[end..].trim_start().starts_with('(')
+    let arguments = arguments.trim_start();
+    if !arguments.starts_with('(') {
+        return false;
+    }
+    let mut depth = 0usize;
+    let mut quote = None;
+    let mut escaped = false;
+    for (index, ch) in arguments.char_indices() {
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == delimiter {
+                quote = None;
+            }
+        } else {
+            match ch {
+                '\'' | '"' => quote = Some(ch),
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        let rest = arguments[index + 1..].trim_start();
+                        return rest.is_empty() || rest.starts_with(['#', ';']);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 /// Result of scanning one candidate without conflating clean and unscanned files.
@@ -1208,6 +1231,27 @@ other/*.svg filter=custom\n";
         assert_eq!(scan_file_outcome(&path), ScanOutcome::Findings(vec![1]));
         std::fs::write(&path, "password: plaintext-value\n").unwrap();
         assert_eq!(scan_file_outcome(&path), ScanOutcome::Findings(vec![1]));
+    }
+
+    #[test]
+    fn scanner_only_exempts_standalone_key_vault_lookups() {
+        for line in [
+            "password = kv_get(vault, name)",
+            "password = kv_get (vault, nested(name)) # comment",
+            "password = kv_get(vault, 'name);suffix'); other = 1",
+        ] {
+            assert!(!is_secret_line(line), "{line}");
+        }
+        for line in [
+            "password = kv_get(vault, name) or 'not-a-real-secret-value'",
+            "password = kv_get(vault, name)+'not-a-real-secret-value'",
+            "password = kv_get (vault, name) + 'not-a-real-secret-value'",
+            "password = kv_get(vault, name); api_key = 'not-a-real-secret-value'",
+            "password = kv_get(vault, name);api_key='not-a-real-secret-value'",
+            "password = kv_get(vault, name",
+        ] {
+            assert!(is_secret_line(line), "{line}");
+        }
     }
 
     #[test]
