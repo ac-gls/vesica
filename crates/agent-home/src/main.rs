@@ -1596,7 +1596,10 @@ fn share(o: ShareOptions) -> Result<()> {
             ),
         };
         let url = String::from_utf8_lossy(&create.stdout).trim().to_owned();
-        if !url.starts_with("https://github.com/") {
+        if !url
+            .to_ascii_lowercase()
+            .starts_with(&format!("https://{repo}/pull/").to_ascii_lowercase())
+        {
             anyhow::bail!(
                 "branch {} was pushed, but gh returned malformed PR URL; PR is not verified",
                 plan.branch
