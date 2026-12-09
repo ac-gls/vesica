@@ -601,6 +601,7 @@ fn open_pr_pushes_branch_and_reports_verified_pull_request_metadata() {
 
     for mode in [
         "ok",
+        "single-branch",
         "unauth",
         "missing",
         "create-fail",
@@ -626,6 +627,16 @@ fn open_pr_pushes_branch_and_reports_verified_pull_request_metadata() {
             "https://github.com/ac-gls/shared-home.git"
         };
         fixture.git(&fixture.shared, &["remote", "add", "origin", origin]);
+        if mode == "single-branch" {
+            fixture.git(
+                &fixture.shared,
+                &[
+                    "config",
+                    "remote.origin.fetch",
+                    "+refs/heads/main:refs/remotes/origin/main",
+                ],
+            );
+        }
         if mode == "mismatched-pushurl" {
             fixture.git(
                 &fixture.shared,
@@ -748,7 +759,7 @@ fn open_pr_pushes_branch_and_reports_verified_pull_request_metadata() {
                     .unwrap(),
             )
         };
-        if mode == "ok" || mode == "token-auth" {
+        if mode == "ok" || mode == "single-branch" || mode == "token-auth" {
             assert!(output.status.success(), "{stderr}");
             assert!(
                 stdout.contains("https://github.com/ac-gls/shared-home/pull/17"),
@@ -758,10 +769,22 @@ fn open_pr_pushes_branch_and_reports_verified_pull_request_metadata() {
                 .git(&fixture.shared, &["rev-parse", "HEAD"])
                 .trim()
                 .to_owned();
-            assert_eq!(
-                String::from_utf8_lossy(&status.as_ref().unwrap().stdout).trim(),
-                head
-            );
+            if mode == "single-branch" {
+                assert!(!status.as_ref().unwrap().status.success());
+                let remote_head = std::process::Command::new("git")
+                    .arg("--git-dir")
+                    .arg(&bare)
+                    .args(["rev-parse", "refs/heads/share/cache"])
+                    .output()
+                    .unwrap();
+                assert!(remote_head.status.success());
+                assert_eq!(String::from_utf8_lossy(&remote_head.stdout).trim(), head);
+            } else {
+                assert_eq!(
+                    String::from_utf8_lossy(&status.as_ref().unwrap().stdout).trim(),
+                    head
+                );
+            }
         } else {
             assert!(!output.status.success(), "unexpected success: {stdout}");
             if mode == "unauth"
@@ -819,7 +842,7 @@ fn open_pr_pushes_branch_and_reports_verified_pull_request_metadata() {
             assert!(calls.contains("auth status"), "{calls}");
             assert!(calls.contains("pr create"), "{calls}");
         }
-        if mode == "ok" || mode == "view-fail" || mode == "malformed" {
+        if mode == "ok" || mode == "single-branch" || mode == "view-fail" || mode == "malformed" {
             assert!(calls.contains("pr view"), "{calls}");
         }
     }

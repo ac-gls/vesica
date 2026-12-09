@@ -1547,6 +1547,21 @@ fn share(o: ShareOptions) -> Result<()> {
                 "GitHub CLI is not authenticated; no branch was pushed and no PR was opened"
             );
         }
+        let branch = ah_vault::git::command(
+            &shared,
+            &[
+                "rev-parse",
+                "--verify",
+                &format!("refs/heads/{}", plan.branch),
+            ],
+            false,
+        )
+        .output()
+        .context("reading branch SHA before push; no branch was pushed")?;
+        if !branch.status.success() {
+            anyhow::bail!("could not read branch SHA; no branch was pushed and no PR was opened");
+        }
+        let pushed_sha = String::from_utf8_lossy(&branch.stdout).trim().to_owned();
         let status =
             ah_vault::git::command(&shared, &["push", "-u", "origin", &plan.branch], false)
                 .status()
@@ -1603,16 +1618,7 @@ fn share(o: ShareOptions) -> Result<()> {
         };
         let metadata: serde_json::Value = serde_json::from_slice(&view.stdout)
             .context("branch was pushed and PR creation returned a URL, but PR metadata was malformed; PR is not verified")?;
-        let pushed = ah_vault::git::command(
-            &shared,
-            &["rev-parse", &format!("refs/remotes/origin/{}", plan.branch)],
-            false,
-        )
-        .output()
-        .context("reading back pushed branch SHA")?;
-        let pushed_sha = String::from_utf8_lossy(&pushed.stdout).trim().to_owned();
-        let verified = pushed.status.success()
-            && metadata["number"].as_u64().is_some_and(|number| number > 0)
+        let verified = metadata["number"].as_u64().is_some_and(|number| number > 0)
             && metadata["url"].as_str() == Some(url.as_str())
             && metadata["state"].as_str() == Some("OPEN")
             && metadata["baseRefName"].as_str() == Some("main")
