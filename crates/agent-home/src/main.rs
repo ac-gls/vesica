@@ -1641,7 +1641,7 @@ fn github_repo_from_remote(remote: &str) -> Result<String> {
     if owner.is_empty() || name.is_empty() || parts.next().is_some() {
         anyhow::bail!("origin remote does not identify a GitHub owner and repository");
     }
-    Ok(format!("{owner}/{name}"))
+    Ok(format!("github.com/{owner}/{name}"))
 }
 
 fn utc_date() -> String {
