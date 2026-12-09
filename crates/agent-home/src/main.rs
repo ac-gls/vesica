@@ -227,7 +227,10 @@ struct ShareOptions {
         help = "Convert links that cannot resolve in the shared home to plain text"
     )]
     drop_unresolved_links: bool,
-    #[arg(long, help = "Push the branch and open the PR (needs gh auth)")]
+    #[arg(
+        long,
+        help = "Push the branch and open a verified PR (needs authenticated gh)"
+    )]
     open_pr: bool,
     #[arg(long)]
     dry_run: bool,
@@ -1489,23 +1492,136 @@ fn share(o: ShareOptions) -> Result<()> {
             plan.source_rel
         );
     }
-    println!(
-        "The branch was not pushed. Next: git -C {} push -u origin {}, then `gh pr create --repo <owner>/<shared-home> --head {}` for review.",
-        shared.display(),
-        plan.branch,
-        plan.branch
-    );
+    if !o.open_pr {
+        println!(
+            "The branch was not pushed. Next: git -C {} push -u origin {}, then `gh pr create --repo <owner>/<shared-home> --head {}` for review.",
+            shared.display(),
+            plan.branch,
+            plan.branch
+        );
+    }
     if o.open_pr {
+        let repo = github_repo(&shared)?;
+        let gh = |args: &[&str]| {
+            let mut command = std::process::Command::new("gh");
+            command.current_dir(&shared).args(args);
+            for key in [
+                "GH_TOKEN",
+                "GITHUB_TOKEN",
+                "GH_ENTERPRISE_TOKEN",
+                "GITHUB_ENTERPRISE_TOKEN",
+            ] {
+                command.env_remove(key);
+            }
+            command.output().context("starting gh")
+        };
+        let auth = gh(&["auth", "status"])
+            .context("checking GitHub CLI authentication before push; no branch was pushed")?;
+        if !auth.status.success() {
+            anyhow::bail!(
+                "GitHub CLI is not authenticated; no branch was pushed and no PR was opened"
+            );
+        }
         let status =
             ah_vault::git::command(&shared, &["push", "-u", "origin", &plan.branch], false)
                 .status()
                 .context("starting git push")?;
         if !status.success() {
-            anyhow::bail!("git push failed; the commit is local on {}", plan.branch);
+            anyhow::bail!(
+                "git push failed; the commit is local on {} and no PR was opened",
+                plan.branch
+            );
         }
-        println!("Pushed {} (open the PR with `gh pr create`)", plan.branch);
+        let title = format!(
+            "Share note: {}",
+            Path::new(&plan.source_rel)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("note")
+        );
+        let create = gh(&[
+            "pr", "create", "--repo", &repo, "--head", &plan.branch, "--base", "main",
+            "--title", &title, "--body", "Promote this note for review. No personal note contents are included in this PR description.",
+        ]);
+        let create = match create {
+            Ok(output) if output.status.success() => output,
+            Ok(output) => anyhow::bail!(
+                "branch {} was pushed, but PR creation failed: {}",
+                plan.branch,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+            Err(error) => anyhow::bail!(
+                "branch {} was pushed, but PR creation failed: {error:#}",
+                plan.branch
+            ),
+        };
+        let url = String::from_utf8_lossy(&create.stdout).trim().to_owned();
+        if !url.starts_with("https://github.com/") {
+            anyhow::bail!(
+                "branch {} was pushed, but gh returned malformed PR URL; PR is not verified",
+                plan.branch
+            );
+        }
+        let view = gh(&[
+            "pr",
+            "view",
+            &url,
+            "--repo",
+            &repo,
+            "--json",
+            "number,url,state,baseRefName,headRefName,headRefOid",
+        ]);
+        let view = match view {
+            Ok(output) if output.status.success() => output,
+            Ok(output) => anyhow::bail!("branch {} was pushed and PR creation returned {url}, but PR readback failed: {}", plan.branch, String::from_utf8_lossy(&output.stderr).trim()),
+            Err(error) => anyhow::bail!("branch {} was pushed and PR creation returned {url}, but PR readback failed: {error:#}", plan.branch),
+        };
+        let metadata: serde_json::Value = serde_json::from_slice(&view.stdout)
+            .context("branch was pushed and PR creation returned a URL, but PR metadata was malformed; PR is not verified")?;
+        let pushed = ah_vault::git::command(
+            &shared,
+            &["rev-parse", &format!("refs/remotes/origin/{}", plan.branch)],
+            false,
+        )
+        .output()
+        .context("reading back pushed branch SHA")?;
+        let pushed_sha = String::from_utf8_lossy(&pushed.stdout).trim().to_owned();
+        let verified = pushed.status.success()
+            && metadata["number"].as_u64().is_some_and(|number| number > 0)
+            && metadata["url"].as_str() == Some(url.as_str())
+            && metadata["state"].as_str() == Some("OPEN")
+            && metadata["baseRefName"].as_str() == Some("main")
+            && metadata["headRefName"].as_str() == Some(plan.branch.as_str())
+            && metadata["headRefOid"].as_str() == Some(pushed_sha.as_str())
+            && !pushed_sha.is_empty();
+        if !verified {
+            anyhow::bail!("branch {} was pushed, but PR metadata did not match the pushed branch, target, and open state; PR is not verified", plan.branch);
+        }
+        println!("Opened and verified PR #{}: {url}", metadata["number"]);
     }
     Ok(())
+}
+
+fn github_repo(shared: &Path) -> Result<String> {
+    let output = ah_vault::git::command(shared, &["remote", "get-url", "origin"], false)
+        .output()
+        .context("reading origin URL")?;
+    if !output.status.success() {
+        anyhow::bail!("--open-pr requires an origin remote pointing to a GitHub repository");
+    }
+    let remote = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let path = if let Some((_, path)) = remote.rsplit_once("github.com:") {
+        path
+    } else if let Some((_, path)) = remote.split_once("github.com/") {
+        path
+    } else {
+        anyhow::bail!("--open-pr requires an origin remote pointing to a GitHub repository");
+    };
+    let repo = path.trim_end_matches(".git").trim_matches('/');
+    if repo.split('/').count() != 2 || repo.split('/').any(str::is_empty) {
+        anyhow::bail!("--open-pr requires an origin remote pointing to a GitHub repository");
+    }
+    Ok(repo.to_owned())
 }
 
 fn utc_date() -> String {

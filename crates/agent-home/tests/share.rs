@@ -594,6 +594,155 @@ fn move_removes_the_personal_note_only_after_the_commit() {
         .exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn open_pr_pushes_branch_and_reports_verified_pull_request_metadata() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for mode in [
+        "ok",
+        "unauth",
+        "missing",
+        "create-fail",
+        "view-fail",
+        "malformed",
+    ] {
+        let fixture = Fixture::new();
+        fixture.valid_note("Knowledge/Architecture/cache.md");
+        let bare = fixture._temp.path().join("origin.git");
+
+        std::process::Command::new("git")
+            .args(["init", "--bare", "-q"])
+            .arg(&bare)
+            .status()
+            .unwrap();
+        fixture.git(
+            &fixture.shared,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/ac-gls/shared-home.git",
+            ],
+        );
+        fixture.git(
+            &fixture.shared,
+            &["config", "remote.origin.pushurl", bare.to_str().unwrap()],
+        );
+
+        let bin = fixture._temp.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let receipt = fixture._temp.path().join("gh-receipt");
+        let gh = bin.join("gh");
+        std::os::unix::fs::symlink("/usr/bin/git", bin.join("git")).unwrap();
+        std::os::unix::fs::symlink("/usr/bin/git-receive-pack", bin.join("git-receive-pack"))
+            .unwrap();
+        let hook = fixture.shared.join(".git/hooks/pre-receive");
+        std::fs::write(&hook, "#!/bin/sh\nexit 77\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o700)).unwrap();
+        if mode != "missing" {
+            std::fs::write(
+                &gh,
+                format!(
+                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$1 $2\" = 'auth status' ]; then [ \"${{GH_MODE:-ok}}\" != 'unauth' ] || exit 5; exit 0; fi\nif [ \"$1 $2\" = 'pr create' ]; then [ \"${{GH_MODE:-ok}}\" != 'create-fail' ] || exit 5; printf '%s\\n' 'https://github.com/ac-gls/shared-home/pull/17'; exit 0; fi\nif [ \"$1 $2\" = 'pr view' ]; then [ \"${{GH_MODE:-ok}}\" != 'view-fail' ] || exit 6; sha=$(git --git-dir='{}' rev-parse refs/heads/share/cache); if [ \"${{GH_MODE:-ok}}\" = 'malformed' ]; then printf '%s\\n' '{{'; else printf '{{\"number\":17,\"url\":\"https://github.com/ac-gls/shared-home/pull/17\",\"state\":\"OPEN\",\"baseRefName\":\"main\",\"headRefName\":\"share/cache\",\"headRefOid\":\"%s\"}}\\n' \"$sha\"; fi; exit 0; fi\nexit 9\n",
+                    receipt.display(),
+                    bare.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+
+        let mut command = Command::cargo_bin("vesica").unwrap();
+        command
+            .arg("share")
+            .arg(fixture.vault.join("Knowledge/Architecture/cache.md"))
+            .args(["--home-repo"])
+            .arg(&fixture.shared)
+            .arg("--root")
+            .arg(fixture._temp.path().join("machine"))
+            .arg("--vault")
+            .arg(&fixture.vault)
+            .args(["--area", "Architecture", "--yes", "--open-pr"])
+            .env(
+                "PATH",
+                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+            )
+            .env("GH_MODE", mode)
+            .env_remove("PATH")
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("AGENT_HOME_ROOT", fixture._temp.path().join("machine"))
+            .env("VESICA_VAULT", &fixture.vault)
+            .env("GIT_AUTHOR_NAME", "Vesica Test")
+            .env("GIT_AUTHOR_EMAIL", "vesica@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Vesica Test")
+            .env("GIT_COMMITTER_EMAIL", "vesica@example.invalid");
+        let output = command.output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let status = if mode == "missing" {
+            None
+        } else {
+            Some(
+                std::process::Command::new("git")
+                    .arg("-C")
+                    .arg(&fixture.shared)
+                    .args(["rev-parse", "refs/remotes/origin/share/cache"])
+                    .output()
+                    .unwrap(),
+            )
+        };
+        if mode == "ok" {
+            assert!(output.status.success(), "{stderr}");
+            assert!(
+                stdout.contains("https://github.com/ac-gls/shared-home/pull/17"),
+                "{stdout}"
+            );
+            let head = fixture
+                .git(&fixture.shared, &["rev-parse", "HEAD"])
+                .trim()
+                .to_owned();
+            assert_eq!(
+                String::from_utf8_lossy(&status.as_ref().unwrap().stdout).trim(),
+                head
+            );
+        } else {
+            assert!(!output.status.success(), "unexpected success: {stdout}");
+            if mode == "unauth" || mode == "missing" {
+                let branch = std::process::Command::new("git")
+                    .arg("--git-dir")
+                    .arg(&bare)
+                    .args(["show-ref", "--verify", "--quiet", "refs/heads/share/cache"])
+                    .status()
+                    .unwrap();
+                assert!(!branch.success(), "{mode} failure pushed a branch");
+                assert!(stderr.contains("no branch was pushed"), "{stderr}");
+            } else {
+                assert!(
+                    status.unwrap().status.success(),
+                    "expected pushed branch: {stderr}"
+                );
+                assert!(stderr.contains("was pushed"), "{stderr}");
+            }
+        }
+        let calls = std::fs::read_to_string(receipt).unwrap_or_default();
+        if mode == "unauth" || mode == "missing" {
+            if mode == "unauth" {
+                assert!(calls.contains("auth status"), "{calls}");
+            }
+            assert!(!calls.contains("pr create"), "{calls}");
+        } else {
+            assert!(calls.contains("auth status"), "{calls}");
+            assert!(calls.contains("pr create"), "{calls}");
+        }
+        if mode == "ok" || mode == "view-fail" || mode == "malformed" {
+            assert!(calls.contains("pr view"), "{calls}");
+        }
+    }
+}
+
 #[test]
 fn opening_a_pr_is_gated_on_an_explicit_flag() {
     let fixture = Fixture::new();

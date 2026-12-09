@@ -170,7 +170,7 @@ Third pre-release, still a prototype for disposable trials on native Linux x86_6
 ### Added
 - `vesica share <note> --area <name> | --decisions` (plan §5.4, D26, S9): promote a personal note into the shared home as a reviewed PR.
   - **Nothing happens without `--yes`**: without it (or with `--dry-run`) the full plan prints and nothing is written, so cancelling before confirmation leaves no trace.
-  - The promotion happens on a **`share/<note>` branch**; trunk is never written and nothing is pushed (`--open-pr` pushes only when asked).
+  - The promotion happens on a **`share/<note>` branch**; trunk is never written. `--open-pr` checks `gh` authentication, pushes only when asked, then creates a PR and verifies the read-back metadata (open state, base `main`, branch and pushed SHA).
   - **Links are handled, not assumed:** a `[[Team/…]]` link is the vault's view, so it's rewritten to the shared-home path; a link that cannot resolve in the shared home is refused, or converted to plain text with `--drop-unresolved-links`.
   - Inbound links in personal notes that point at the promoted note are rewritten to `[[Team/…]]`.
   - `owner` (your Git name, or `--owner`) and `authority: working` are added to the frontmatter when absent. `source` is only required for `mirror`/`digest` notes, so a promoted note doesn't need it.
