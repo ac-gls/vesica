@@ -1654,7 +1654,8 @@ fn github_repo_from_remote(remote: &str) -> Result<String> {
     } else {
         anyhow::bail!("--open-pr requires an origin remote pointing to a GitHub repository");
     };
-    let path = path.trim_end_matches(".git").trim_end_matches('/');
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
     let mut parts = path.split('/');
     let owner = parts.next().unwrap_or_default();
     let name = parts.next().unwrap_or_default();
