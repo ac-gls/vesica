@@ -606,6 +606,10 @@ fn open_pr_pushes_branch_and_reports_verified_pull_request_metadata() {
         "create-fail",
         "view-fail",
         "malformed",
+        "token-auth",
+        "bad-origin",
+        "mismatched-pushurl",
+        "multiple-pushurls",
     ] {
         let fixture = Fixture::new();
         fixture.valid_note("Knowledge/Architecture/cache.md");
@@ -616,25 +620,58 @@ fn open_pr_pushes_branch_and_reports_verified_pull_request_metadata() {
             .arg(&bare)
             .status()
             .unwrap();
-        fixture.git(
-            &fixture.shared,
-            &[
-                "remote",
-                "add",
-                "origin",
-                "https://github.com/ac-gls/shared-home.git",
-            ],
-        );
-        fixture.git(
-            &fixture.shared,
-            &["config", "remote.origin.pushurl", bare.to_str().unwrap()],
-        );
+        let origin = if mode == "bad-origin" {
+            "https://evil.invalid/x/github.com/ac-gls/shared-home.git"
+        } else {
+            "https://github.com/ac-gls/shared-home.git"
+        };
+        fixture.git(&fixture.shared, &["remote", "add", "origin", origin]);
+        if mode == "mismatched-pushurl" {
+            fixture.git(
+                &fixture.shared,
+                &[
+                    "config",
+                    "remote.origin.pushurl",
+                    "https://github.com/other/destination.git",
+                ],
+            );
+        } else if mode == "multiple-pushurls" {
+            fixture.git(
+                &fixture.shared,
+                &[
+                    "config",
+                    "--add",
+                    "remote.origin.pushurl",
+                    bare.to_str().unwrap(),
+                ],
+            );
+            fixture.git(
+                &fixture.shared,
+                &[
+                    "config",
+                    "--add",
+                    "remote.origin.pushurl",
+                    "https://github.com/other/destination.git",
+                ],
+            );
+        } else {
+            fixture.git(
+                &fixture.shared,
+                &["config", "remote.origin.pushurl", bare.to_str().unwrap()],
+            );
+        }
 
         let bin = fixture._temp.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let receipt = fixture._temp.path().join("gh-receipt");
         let gh = bin.join("gh");
-        std::os::unix::fs::symlink("/usr/bin/git", bin.join("git")).unwrap();
+        let git_shim = bin.join("git");
+        std::fs::write(
+            &git_shim,
+            "#!/bin/sh\nif [ \"$3 $4 $5 $6 $7\" = 'remote get-url --push --all origin' ]; then printf '%s\\n' \"$GIT_PUSH_URLS\"; exit 0; fi\nexec /usr/bin/git \"$@\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&git_shim, std::fs::Permissions::from_mode(0o700)).unwrap();
         std::os::unix::fs::symlink("/usr/bin/git-receive-pack", bin.join("git-receive-pack"))
             .unwrap();
         let hook = fixture.shared.join(".git/hooks/pre-receive");
@@ -644,7 +681,7 @@ fn open_pr_pushes_branch_and_reports_verified_pull_request_metadata() {
             std::fs::write(
                 &gh,
                 format!(
-                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$1 $2\" = 'auth status' ]; then [ \"${{GH_MODE:-ok}}\" != 'unauth' ] || exit 5; exit 0; fi\nif [ \"$1 $2\" = 'pr create' ]; then [ \"${{GH_MODE:-ok}}\" != 'create-fail' ] || exit 5; printf '%s\\n' 'https://github.com/ac-gls/shared-home/pull/17'; exit 0; fi\nif [ \"$1 $2\" = 'pr view' ]; then [ \"${{GH_MODE:-ok}}\" != 'view-fail' ] || exit 6; sha=$(git --git-dir='{}' rev-parse refs/heads/share/cache); if [ \"${{GH_MODE:-ok}}\" = 'malformed' ]; then printf '%s\\n' '{{'; else printf '{{\"number\":17,\"url\":\"https://github.com/ac-gls/shared-home/pull/17\",\"state\":\"OPEN\",\"baseRefName\":\"main\",\"headRefName\":\"share/cache\",\"headRefOid\":\"%s\"}}\\n' \"$sha\"; fi; exit 0; fi\nexit 9\n",
+                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$1 $2\" = 'auth status' ]; then [ \"${{GH_MODE:-ok}}\" != 'unauth' ] || exit 5; [ \"${{GH_MODE:-ok}}\" != 'token-auth' ] || [ -n \"${{GH_TOKEN:-}}\" ] || exit 5; exit 0; fi\nif [ \"$1 $2\" = 'pr create' ]; then [ \"${{GH_MODE:-ok}}\" != 'create-fail' ] || exit 5; printf '%s\\n' 'https://github.com/ac-gls/shared-home/pull/17'; exit 0; fi\nif [ \"$1 $2\" = 'pr view' ]; then [ \"${{GH_MODE:-ok}}\" != 'view-fail' ] || exit 6; sha=$(git --git-dir='{}' rev-parse refs/heads/share/cache); if [ \"${{GH_MODE:-ok}}\" = 'malformed' ]; then printf '%s\\n' '{{'; else printf '{{\"number\":17,\"url\":\"https://github.com/ac-gls/shared-home/pull/17\",\"state\":\"OPEN\",\"baseRefName\":\"main\",\"headRefName\":\"share/cache\",\"headRefOid\":\"%s\"}}\\n' \"$sha\"; fi; exit 0; fi\nexit 9\n",
                     receipt.display(),
                     bare.display()
                 ),
@@ -669,6 +706,20 @@ fn open_pr_pushes_branch_and_reports_verified_pull_request_metadata() {
                 format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
             )
             .env("GH_MODE", mode)
+            .env(
+                "GIT_PUSH_URLS",
+                if mode == "mismatched-pushurl" {
+                    "https://github.com/other/destination.git"
+                } else if mode == "multiple-pushurls" {
+                    "https://github.com/ac-gls/shared-home.git\nhttps://github.com/other/destination.git"
+                } else {
+                    "https://github.com/ac-gls/shared-home.git"
+                },
+            )
+            .env_remove("GH_TOKEN")
+            .env_remove("GITHUB_TOKEN")
+            .env_remove("GH_ENTERPRISE_TOKEN")
+            .env_remove("GITHUB_ENTERPRISE_TOKEN")
             .env_remove("PATH")
             .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -679,6 +730,9 @@ fn open_pr_pushes_branch_and_reports_verified_pull_request_metadata() {
             .env("GIT_AUTHOR_EMAIL", "vesica@example.invalid")
             .env("GIT_COMMITTER_NAME", "Vesica Test")
             .env("GIT_COMMITTER_EMAIL", "vesica@example.invalid");
+        if mode == "token-auth" {
+            command.env("GH_TOKEN", "test-token");
+        }
         let output = command.output().unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -694,7 +748,7 @@ fn open_pr_pushes_branch_and_reports_verified_pull_request_metadata() {
                     .unwrap(),
             )
         };
-        if mode == "ok" {
+        if mode == "ok" || mode == "token-auth" {
             assert!(output.status.success(), "{stderr}");
             assert!(
                 stdout.contains("https://github.com/ac-gls/shared-home/pull/17"),
@@ -710,7 +764,12 @@ fn open_pr_pushes_branch_and_reports_verified_pull_request_metadata() {
             );
         } else {
             assert!(!output.status.success(), "unexpected success: {stdout}");
-            if mode == "unauth" || mode == "missing" {
+            if mode == "unauth"
+                || mode == "missing"
+                || mode == "bad-origin"
+                || mode == "mismatched-pushurl"
+                || mode == "multiple-pushurls"
+            {
                 let branch = std::process::Command::new("git")
                     .arg("--git-dir")
                     .arg(&bare)
@@ -718,7 +777,9 @@ fn open_pr_pushes_branch_and_reports_verified_pull_request_metadata() {
                     .status()
                     .unwrap();
                 assert!(!branch.success(), "{mode} failure pushed a branch");
-                assert!(stderr.contains("no branch was pushed"), "{stderr}");
+                if mode != "bad-origin" {
+                    assert!(stderr.contains("no branch was pushed"), "{stderr}");
+                }
             } else {
                 assert!(
                     status.unwrap().status.success(),
@@ -727,8 +788,29 @@ fn open_pr_pushes_branch_and_reports_verified_pull_request_metadata() {
                 assert!(stderr.contains("was pushed"), "{stderr}");
             }
         }
+        if mode == "bad-origin" || mode == "mismatched-pushurl" || mode == "multiple-pushurls" {
+            let branch = std::process::Command::new("git")
+                .arg("--git-dir")
+                .arg(&bare)
+                .args(["show-ref", "--verify", "--quiet", "refs/heads/share/cache"])
+                .status()
+                .unwrap();
+            assert!(!branch.success(), "invalid origin was allowed to push");
+            if mode == "bad-origin" {
+                assert!(stderr.contains("GitHub repository"), "{stderr}");
+            }
+        }
         let calls = std::fs::read_to_string(receipt).unwrap_or_default();
-        if mode == "unauth" || mode == "missing" {
+        if mode == "bad-origin" || mode == "mismatched-pushurl" || mode == "multiple-pushurls" {
+            assert!(!calls.contains("auth status"), "{calls}");
+            assert!(!calls.contains("pr create"), "{calls}");
+        }
+        if mode == "unauth"
+            || mode == "missing"
+            || mode == "bad-origin"
+            || mode == "mismatched-pushurl"
+            || mode == "multiple-pushurls"
+        {
             if mode == "unauth" {
                 assert!(calls.contains("auth status"), "{calls}");
             }

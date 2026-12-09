@@ -1502,17 +1502,28 @@ fn share(o: ShareOptions) -> Result<()> {
     }
     if o.open_pr {
         let repo = github_repo(&shared)?;
+        let push_urls = ah_vault::git::command(
+            &shared,
+            &["remote", "get-url", "--push", "--all", "origin"],
+            false,
+        )
+        .output()
+        .context("reading origin push URL(s)")?;
+        if !push_urls.status.success() {
+            anyhow::bail!("--open-pr could not read origin push URL(s); no branch was pushed and no PR was opened");
+        }
+        let push_urls = String::from_utf8_lossy(&push_urls.stdout);
+        let push_urls: Vec<_> = push_urls
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect();
+        if push_urls.len() != 1 || github_repo_from_remote(push_urls[0])? != repo {
+            anyhow::bail!("--open-pr requires exactly one origin push URL matching the GitHub fetch repository; no branch was pushed and no PR was opened");
+        }
         let gh = |args: &[&str]| {
             let mut command = std::process::Command::new("gh");
             command.current_dir(&shared).args(args);
-            for key in [
-                "GH_TOKEN",
-                "GITHUB_TOKEN",
-                "GH_ENTERPRISE_TOKEN",
-                "GITHUB_ENTERPRISE_TOKEN",
-            ] {
-                command.env_remove(key);
-            }
             command.output().context("starting gh")
         };
         let auth = gh(&["auth", "status"])
@@ -1609,19 +1620,28 @@ fn github_repo(shared: &Path) -> Result<String> {
     if !output.status.success() {
         anyhow::bail!("--open-pr requires an origin remote pointing to a GitHub repository");
     }
-    let remote = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    let path = if let Some((_, path)) = remote.rsplit_once("github.com:") {
+    github_repo_from_remote(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn github_repo_from_remote(remote: &str) -> Result<String> {
+    let remote = remote.trim();
+    let path = if let Some(path) = remote.strip_prefix("git@github.com:") {
         path
-    } else if let Some((_, path)) = remote.split_once("github.com/") {
+    } else if let Some(path) = remote.strip_prefix("ssh://git@github.com/") {
+        path
+    } else if let Some(path) = remote.strip_prefix("https://github.com/") {
         path
     } else {
         anyhow::bail!("--open-pr requires an origin remote pointing to a GitHub repository");
     };
-    let repo = path.trim_end_matches(".git").trim_matches('/');
-    if repo.split('/').count() != 2 || repo.split('/').any(str::is_empty) {
-        anyhow::bail!("--open-pr requires an origin remote pointing to a GitHub repository");
+    let path = path.trim_end_matches(".git").trim_end_matches('/');
+    let mut parts = path.split('/');
+    let owner = parts.next().unwrap_or_default();
+    let name = parts.next().unwrap_or_default();
+    if owner.is_empty() || name.is_empty() || parts.next().is_some() {
+        anyhow::bail!("origin remote does not identify a GitHub owner and repository");
     }
-    Ok(repo.to_owned())
+    Ok(format!("{owner}/{name}"))
 }
 
 fn utc_date() -> String {

@@ -433,13 +433,21 @@ fn cli_share_and_open_pr_push_ignore_each_git_selector_and_combination() {
                 let remote_path = remote.as_ref().unwrap();
                 let bin = fixture.temp.path().join("bin");
                 std::fs::create_dir(&bin).unwrap();
+                let git_shim = bin.join("git");
+                std::fs::write(
+                    &git_shim,
+                    "#!/bin/sh\ncase \"$*\" in *\"remote get-url --push --all origin\"*) echo 'https://github.com/ac-gls/shared-home.git'; exit 0;; esac\nexec /usr/bin/git \"$@\"\n",
+                )
+                .unwrap();
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&git_shim, std::fs::Permissions::from_mode(0o700))
+                    .unwrap();
                 let gh = bin.join("gh");
                 std::fs::write(
                     &gh,
                     format!("#!/bin/sh\nif [ \"$1 $2\" = 'auth status' ]; then exit 0; fi\nif [ \"$1 $2\" = 'pr create' ]; then echo 'https://github.com/ac-gls/shared-home/pull/17'; exit 0; fi\nif [ \"$1 $2\" = 'pr view' ]; then sha=$(git --git-dir='{}' rev-parse refs/heads/share/note); printf '{{\"number\":17,\"url\":\"https://github.com/ac-gls/shared-home/pull/17\",\"state\":\"OPEN\",\"baseRefName\":\"main\",\"headRefName\":\"share/note\",\"headRefOid\":\"%s\"}}\\n' \"$sha\"; exit 0; fi\nexit 9\n", remote_path.display()),
                 )
                 .unwrap();
-                use std::os::unix::fs::PermissionsExt;
                 std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
             }
             std::fs::write(fixture.vault.join("note.md"), NOTE).unwrap();
