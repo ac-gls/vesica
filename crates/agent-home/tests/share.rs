@@ -519,6 +519,26 @@ fn share_gates_on_lint_and_vault_scan_and_leaves_nothing_behind() {
         .git(&fixture.shared, &["branch", "--list", "share/leaky"])
         .contains("share/leaky"));
 
+    // A Key Vault lookup assigned to a credential-named variable is ordinary source code.
+    let lookup = fixture.note(
+        "Knowledge/Architecture/key-vault-lookup.md",
+        "---\ntitle: Key Vault lookup\ncreated: 2026-11-18\nupdated: 2026-11-18\ntype: note\narea: general\ntags: [x]\n---\npassword = kv_get(vault, name)\n",
+    );
+    fixture
+        .share(
+            "Knowledge/Architecture/key-vault-lookup.md",
+            &["--area", "Architecture", "--yes"],
+        )
+        .success();
+    assert!(fixture
+        .shared
+        .join("Knowledge/Architecture/key-vault-lookup.md")
+        .exists());
+    assert!(
+        lookup.exists(),
+        "share preserves the original personal note"
+    );
+
     // A credential is a vault-scan finding.
     let key = format!("ghp_{}", "A".repeat(36));
     fixture.note(
