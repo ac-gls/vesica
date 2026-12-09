@@ -5,11 +5,12 @@ team rules, shared skills and repository pointers come from a separate, private 
 repository, and each developer's personal vault stays private. This repository holds only the
 tool. The CI content guard keeps team content out of it.
 
-> **Pre-release prototype (`v0.1.0-alpha.8`).** Native Linux x86_64 release candidates are
-> checked on Ubuntu 24.04 and 22.04. Includes guarded uninstall, personal-vault metadata privacy,
+> **Pre-release candidate (`v0.1.0-alpha.8`, not yet published).** This version is under review;
+> it must pass its exact tag-triggered release workflow, including Ubuntu 24.04 and 22.04 artifact
+> lifecycle checks, before publication. Includes guarded uninstall, personal-vault metadata privacy,
 > Key Vault lookup scan handling, and verified `share --open-pr` submission. Private shared-home
 > bootstrap and Foundry/Herdr integrations remain unimplemented. **Do not use it on a real home directory.**
-> Try it with a disposable `--root`.
+> Try it with a disposable `--root` only after the artifact is officially published.
 
 ## Quick start (disposable trial)
 
