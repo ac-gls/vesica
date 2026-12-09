@@ -1524,6 +1524,20 @@ fn share(o: ShareOptions) -> Result<()> {
         let gh = |args: &[&str]| {
             let mut command = std::process::Command::new("gh");
             command.current_dir(&shared).args(args);
+            for key in [
+                "GIT_DIR",
+                "GIT_WORK_TREE",
+                "GIT_INDEX_FILE",
+                "GIT_COMMON_DIR",
+                "GIT_OBJECT_DIRECTORY",
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                "GIT_NAMESPACE",
+                "GIT_CEILING_DIRECTORIES",
+                "GIT_PREFIX",
+                "GIT_SHALLOW_FILE",
+            ] {
+                command.env_remove(key);
+            }
             command.output().context("starting gh")
         };
         let auth = gh(&["auth", "status", "--active", "--hostname", "github.com"])
