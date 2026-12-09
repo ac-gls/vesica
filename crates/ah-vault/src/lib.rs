@@ -912,13 +912,51 @@ fn secret_patterns() -> &'static [regex::Regex] {
             r"\bgithub_pat_[A-Za-z0-9_]{30,}\b",
             r"\bsk-[A-Za-z0-9_-]{24,}\b",
             r"\b(AKIA|ASIA)[A-Z0-9]{16}\b",
-            r"(?i)\b(password|client_secret|api_key)\s*[:=]\s*[^\s#]{8,}",
             r"-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----",
         ]
         .iter()
         .map(|p| regex::Regex::new(p).expect("valid secret pattern"))
         .collect()
     })
+}
+
+fn credential_assignment_pattern() -> &'static regex::Regex {
+    static PATTERN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    PATTERN.get_or_init(|| {
+        regex::Regex::new(r"(?i)\b(password|client_secret|api_key)\s*[:=]\s*([^\s#]{8,})")
+            .expect("valid credential assignment pattern")
+    })
+}
+
+/// Ignore Key Vault lookups; a retrieval expression is not itself a credential value.
+/// Keep literal assignments and all independent high-confidence secret patterns covered.
+fn is_secret_line(line: &str) -> bool {
+    secret_patterns()
+        .iter()
+        .any(|pattern| pattern.is_match(line))
+        || credential_assignment_pattern()
+            .captures(line)
+            .is_some_and(|captures| {
+                let value = captures
+                    .get(2)
+                    .expect("pattern captures its value")
+                    .as_str();
+                !is_key_vault_lookup(value)
+            })
+}
+
+fn is_key_vault_lookup(value: &str) -> bool {
+    let value = value.trim_start();
+    let Some(end) = value
+        .char_indices()
+        .take_while(|(_, ch)| ch.is_ascii_alphanumeric() || *ch == '_' || *ch == '.')
+        .last()
+        .map(|(index, ch)| index + ch.len_utf8())
+    else {
+        return false;
+    };
+    let identifier = &value[..end];
+    identifier == "kv_get" && value[end..].trim_start().starts_with('(')
 }
 
 /// Result of scanning one candidate without conflating clean and unscanned files.
@@ -968,11 +1006,7 @@ fn scan_file_outcome(path: &std::path::Path) -> ScanOutcome {
     let findings: Vec<_> = text
         .lines()
         .enumerate()
-        .filter(|(_, line)| {
-            secret_patterns()
-                .iter()
-                .any(|pattern| pattern.is_match(line))
-        })
+        .filter(|(_, line)| is_secret_line(line))
         .map(|(index, _)| index + 1)
         .collect();
     if findings.is_empty() {
@@ -1161,6 +1195,19 @@ other/*.svg filter=custom\n";
         // Guard against a vacuous pass: Git itself reports exactly these 11 paths as LFS
         // (legacy/sub/old.svg is not matched by `legacy/*.svg !filter`, so `*.svg` applies).
         assert_eq!(paths.iter().filter(|p| rules.tracks(p)).count(), 11);
+    }
+
+    #[test]
+    fn scanner_ignores_key_vault_lookup_but_still_flags_literal_assignments() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("credential-lookup.py");
+        std::fs::write(&path, "password = kv_get(vault, name)\n").unwrap();
+        assert_eq!(scan_file_outcome(&path), ScanOutcome::ScannedClean);
+
+        std::fs::write(&path, "password = 'not-a-real-secret-value'\n").unwrap();
+        assert_eq!(scan_file_outcome(&path), ScanOutcome::Findings(vec![1]));
+        std::fs::write(&path, "password: plaintext-value\n").unwrap();
+        assert_eq!(scan_file_outcome(&path), ScanOutcome::Findings(vec![1]));
     }
 
     #[test]
