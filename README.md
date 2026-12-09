@@ -5,17 +5,17 @@ team rules, shared skills and repository pointers come from a separate, private 
 repository, and each developer's personal vault stays private. This repository holds only the
 tool. The CI content guard keeps team content out of it.
 
-> **Pre-release prototype (`v0.1.0-alpha.7`).** Validated on native Linux x86_64 (Ubuntu 24.04
-> and 22.04). Includes guarded uninstall, personal-vault metadata privacy, and release-candidate
-> verification before publication. Private shared-home bootstrap and Foundry/Herdr integrations
-> remain unimplemented. **Do not use it on a real home directory.**
+> **Pre-release prototype (`v0.1.0-alpha.8`).** Native Linux x86_64 release candidates are
+> checked on Ubuntu 24.04 and 22.04. Includes guarded uninstall, personal-vault metadata privacy,
+> Key Vault lookup scan handling, and verified `share --open-pr` submission. Private shared-home
+> bootstrap and Foundry/Herdr integrations remain unimplemented. **Do not use it on a real home directory.**
 > Try it with a disposable `--root`.
 
 ## Quick start (disposable trial)
 
 ```bash
 # Install the binary only (downloads the release and verifies SHA256SUMS; no sudo).
-curl -fsSL https://raw.githubusercontent.com/ac-gls/vesica/v0.1.0-alpha.7/install.sh | sh -s -- --bootstrap-only
+curl -fsSL https://raw.githubusercontent.com/ac-gls/vesica/v0.1.0-alpha.8/install.sh | sh -s -- --bootstrap-only
 
 # Point at a local checkout of your team's shared home and a throwaway root.
 SHARED=/path/to/shared-home-checkout
@@ -35,7 +35,7 @@ vesica uninstall --root "$TRIAL"
 | `install` | Links the shared home and its skills, adds managed import blocks to Claude Code and Codex instruction files, merges OpenCode's `instructions` list, writes `~/.config/agent-home/config.env` (sourced from `~/.bashrc`), and (with `--repos-dir`) clones missing developer/lead repositories. Never overwrites; refuses on any unmanaged destination. |
 | `update` | Fetches a release, verifies its SHA-256 and version, replaces the binary, then re-links your setup from the recorded manifest. `--dry-run` verifies without replacing. |
 | `status` / `uninstall` | Reports, or removes and restores, only what Vesica can prove it created. Originals are restored byte-for-byte. |
-| `share` | Promotes a personal note into the shared home on a `share/<note>` branch: rewrites links, adds `owner`/`authority`, gates on `lint` and `vault-scan`, and asks for `--yes` before writing anything. Trunk is never written and nothing is pushed. |
+| `share` | Promotes a personal note into the shared home on a `share/<note>` branch: rewrites links, adds `owner`/`authority`, gates on `lint` and `vault-scan`, and asks for `--yes` before writing. Trunk is never written. `--open-pr` pushes only after confirmation, creates a PR against `main`, and verifies its metadata. |
 | `sync-standards` | `--dry-run` only: plans copying `Standards/*` into the checkouts that opted in with `standards = true` in `agent-home.toml`. Opening the PRs needs separate approval. |
 | `new-skill` | Scaffolds a new shared skill on a `skill/<name>` branch in the shared home, for you to edit and open as a PR. It never writes to your current branch and never pushes. |
 | `team status` / `team pull` | Local status of a shared-home checkout (no fetch); fast-forward-only pull that refuses dirty or divergent checkouts. The path comes from `--path` or `VESICA_TEAM_HOME`. |
