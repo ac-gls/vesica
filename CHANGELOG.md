@@ -4,6 +4,31 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ## [Unreleased]
 
+## [0.1.0-alpha.8] - 2026-12-09
+
+Eighth pre-release. Includes the reviewed writeback fixes from PRs #62 and #63
+and the public-safe pilot record template added in PR #59. For disposable trials
+only; this release does not authorize use against a real home.
+
+### Fixed
+- Allow secret-scan-safe Key Vault lookups such as `password = kv_get(...)`
+  without suppressing detections of literal credentials.
+- Make `share --open-pr` authenticate before pushing, validate that the single
+  push destination matches the GitHub fetch repository, create the pull request,
+  and verify the returned PR metadata against the pushed branch and commit.
+- Document the separate private record, integration review, recovery plan, and
+  human-approval gates for any proposed home pilot.
+
+### Verification
+- The exact checksummed release candidate must pass bootstrap and S7/S8 lifecycle
+  verification on native Ubuntu 22.04 and 24.04 before public publication. WSL or
+  local source-build results are supplemental and do not replace those release gates.
+
+### Known limitations
+- Prototype for disposable trials only; no published release authorizes a
+  real-home pilot. Private Team-home bootstrap and Foundry/Herdr integration
+  remain incomplete pending owner review.
+
 ## [0.1.0-alpha.7] - 2026-12-08
 
 Seventh pre-release. Includes PR #57, which fixes draft release discovery for

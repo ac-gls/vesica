@@ -22,21 +22,20 @@ Use one record per proposed pilot. Keep the record private and make it available
 ## 2. Exact candidate identity and evidence
 
 - Product: Vesica CLI
-- Published version/tag: `v0.1.0-alpha.7`
-- Release URL: https://github.com/ac-gls/vesica/releases/tag/v0.1.0-alpha.7
-- Tag commit: `5ed92486ad894c187e6b380d3f72705f726172e5`
-- Tag-triggered candidate workflow: https://github.com/ac-gls/vesica/actions/runs/48140921311
-- Release artifact: `vesica-v0.1.0-alpha.7-x86_64-linux.tar.gz`
-- Published SHA256SUMS entry: `a2718ca1acee8781eb03d370eddf3dde1a26847f30451d3aed02367c9f9868ca  vesica-v0.1.0-alpha.7-x86_64-linux.tar.gz`
+- Proposed published version/tag (fill from the exact candidate under review):
+- Release URL (verify published state):
+- Tag commit (verify tag peel):
+- Tag-triggered candidate workflow URL and run ID:
+- Release artifact filename and published SHA256SUMS entry:
 - Verify tag still peels to the exact commit and release asset checksum/version before any use: ☐
-- Confirm both candidate-verification legs (Ubuntu 22.04 and 24.04) passed in the linked workflow: ☐
+- Confirm both candidate-verification legs (Ubuntu 22.04 and 24.04) passed in the same successful workflow: ☐
 - Delegated release approver accepts this exact candidate and evidence (private identity, date, decision, rationale):
 
-The CI candidate lifecycle is disposable-home evidence, not proof of real-home safety. The release does not itself authorize this pilot. If the tag or artifact differs, stop and prepare a new private review; do not substitute another build.
+Complete these fields privately from the exact published artifact and its tag-triggered workflow; never carry forward evidence for an older release. The CI candidate lifecycle is disposable-home evidence, not proof of real-home safety. A release does not itself authorize this pilot. If the tag or artifact differs, stop and prepare a new private review; do not substitute another build.
 
 ## 3. Product/architecture owner integration-scope decision
 
-Known limitations of alpha.7:
+Known limitations of the proposed candidate (verify against its published release):
 
 - Private shared Team-home bootstrap is not implemented.
 - Foundry/Herdr integration and intended-runtime permissions/inference are incomplete or unverified.
