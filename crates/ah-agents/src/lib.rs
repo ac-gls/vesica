@@ -89,7 +89,8 @@ struct RoleFrontmatter {
 }
 
 /// Discover role documents with canonical neutral frontmatter (`name`, `description`) and
-/// the Markdown body as prompt. Optional `opencode` settings are rendered only for OpenCode.
+/// the Markdown body as prompt. `README.md` in the role directory is documentation, not a role.
+/// Optional `opencode` settings are rendered only for OpenCode.
 pub fn discover_roles(root: &Path) -> Result<Vec<Role>> {
     if !root.exists() {
         return Ok(Vec::new());
@@ -101,6 +102,13 @@ pub fn discover_roles(root: &Path) -> Result<Vec<Role>> {
         let item = item?;
         let path = item.path();
         if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("md") {
+            continue;
+        }
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("README.md"))
+        {
             continue;
         }
         let text = std::fs::read_to_string(&path)
@@ -284,6 +292,26 @@ fn yaml_quote(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discover_roles_ignores_readme_markdown_without_role_frontmatter() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp.path().join("README.md"),
+            "# Role-card directory\n\nThis file documents canonical roles.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            temp.path().join("sample.md"),
+            "---\nname: sample\ndescription: A neutral role.\n---\nSummarize carefully.\n",
+        )
+        .unwrap();
+
+        let roles = discover_roles(temp.path()).unwrap();
+
+        assert_eq!(roles.len(), 1);
+        assert_eq!(roles[0].name, "sample");
+    }
 
     #[test]
     fn discovers_roles_and_renders_opencode_agent_markdown() {

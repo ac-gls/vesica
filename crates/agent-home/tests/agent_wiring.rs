@@ -198,6 +198,39 @@ fn uninstall(home: &Path) -> assert_cmd::assert::Assert {
 }
 
 #[test]
+fn opencode_role_install_ignores_roles_readme_without_frontmatter() {
+    let temp = tempfile::tempdir().unwrap();
+    let shared = temp.path().join("shared");
+    let roles = shared.join("Agents/Roles");
+    std::fs::create_dir_all(&roles).unwrap();
+    std::fs::write(shared.join("AGENTS.md"), "# Shared instructions\n").unwrap();
+    std::fs::write(
+        shared.join("agent-home.toml"),
+        "schema = 1\n[team]\nname = \"Example\"\norg = \"Example\"\nenv_prefix = \"EX\"\nrole_prefix = \"ex-\"\n[profiles]\ndefault = \"developer\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        roles.join("README.md"),
+        "# Role-card directory\n\nDocumentation, not an agent role.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        roles.join("example.md"),
+        "---\nname: example\ndescription: A neutral example role.\n---\nWrite a careful summary.\n",
+    )
+    .unwrap();
+    let home = temp.path().join("home");
+
+    install_shared(&home, None, "core", &shared).success();
+
+    let generated = home.join(".config/opencode/agents/ex-example.md");
+    assert_eq!(
+        std::fs::read_to_string(generated).unwrap(),
+        "---\ndescription: A neutral example role.\nmode: subagent\n---\nWrite a careful summary.\n"
+    );
+}
+
+#[test]
 fn opencode_role_install_renders_files_and_tracks_generated_files_for_uninstall() {
     let temp = tempfile::tempdir().unwrap();
     let shared = temp.path().join("shared");
